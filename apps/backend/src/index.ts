@@ -16,6 +16,8 @@ import authRouter from './routes/auth.js';
 import adminRouter from './routes/admin.js';
 import userRouter from './routes/user.js';
 import superadminRouter from './routes/superadmin.js';
+import discoveryRouter from './routes/discovery.js';
+import s2sRouter from './routes/s2s.js';
 
 dotenv.config();
 
@@ -30,11 +32,13 @@ app.use(edgeTelemetry);
 
 const PORT = process.env.PORT || 3333;
 
+app.use('/.well-known', discoveryRouter);
 app.use('/uploads', express.static(path.join(process.cwd(), 'public/uploads')));
 app.use('/api/v1/otp', otpRouter);
 app.use('/api/v1/tenant', tenantRouter);
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/admin', adminRouter);
+app.use('/api/v1/s2s', s2sRouter);
 app.use('/api/v1/platform', superadminRouter);
 app.use('/api/v1/user', userRouter);
 app.get('/health', (req, res) => {

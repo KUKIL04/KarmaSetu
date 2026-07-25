@@ -5,6 +5,8 @@ import { redisClient } from '../db/redis.js';
 import { pool } from '../db/index.js';
 import { OtpService } from '../services/otp.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
+import { ApiKeyRequest } from '../middlewares/api-key.js';
+import crypto from 'crypto';
 
 export class AuthController {
   // --- DEDICATED SUPERADMIN LOGIN ---
@@ -77,7 +79,7 @@ export class AuthController {
   // --- 1. THE UPDATED LOGIN METHOD ---
   static async login(req: Request, res: Response, next: NextFunction) {
     try {
-      const { email, password } = req.body;
+      const { email, password, redirectUri, targetTenantId } = req.body;
 
       if (!email || !password) {
         return res.status(400).json({ error: 'Email and Password are required' });
@@ -89,8 +91,21 @@ export class AuthController {
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
-      // PARTITION WORKSPACES
-      const activeWorkspaces = workspaces.filter(w => w.tenant_status === 'ACTIVE');
+      // Filter workspaces. If a specific target was requested via URL, isolate it.
+      let activeWorkspaces = workspaces.filter(w => w.tenant_status === 'ACTIVE');
+      if (targetTenantId) {
+        // Does this user actually belong to the requested target?
+        const isAuthorizedForTarget = activeWorkspaces.some(w => w.tenant_id === targetTenantId);
+        
+        if (!isAuthorizedForTarget) {
+          console.warn(`[SECURITY] Blocked cross-tenant login attempt. User ${workspaces[0].user_id} attempted to target ${targetTenantId}`);
+          return res.status(403).json({ 
+            error: 'OAUTH_SECURITY_VIOLATION',
+            message: 'The requested workspace context is invalid or you do not have permission to access it.'
+          });
+        }
+        activeWorkspaces = activeWorkspaces.filter(w => w.tenant_id === targetTenantId);
+      }
 
       // If ALL their workspaces are frozen, verify their password and then reject them immediately
       if (activeWorkspaces.length === 0) {
@@ -112,7 +127,7 @@ export class AuthController {
       }
 
       // Proceed ONLY with the first ACTIVE workspace
-      const targetRecord = workspaces[0];
+      const targetRecord = activeWorkspaces[0];
 
       // 1. Check Global Platform Blacklist FIRST
       const blacklistKey = `bl:user:${targetRecord.user_id}`;
@@ -151,7 +166,7 @@ export class AuthController {
       await redisClient.del(`login_attempts:${targetRecord.user_id}`);
 
       // MULTI-TENANT RESOLUTION
-      if (workspaces.length > 1) {
+      if (workspaces.length > 1 && !targetTenantId) {
         // Generate a 5-minute Pre-Auth token
         const tempToken = CryptoService.generateTempToken({ userId: targetRecord.user_id });
         
@@ -166,11 +181,20 @@ export class AuthController {
         });
       }
 
+      // --- THE ENTERPRISE CONTEXT AGGREGATION ---
+      const accessContext = await QueryService.getUserAccessContext(targetRecord.user_id, targetRecord.tenant_id);
+
       // If they only belong to 1 workspace, proceed to normal login finalization
       const accessToken = CryptoService.generateAccessToken({
         userId: targetRecord.user_id,
         tenantId: targetRecord.tenant_id,
         isAdmin: targetRecord.is_tenant_admin,
+        email: targetRecord.email,
+        firstName: targetRecord.first_name,
+        lastName: targetRecord.last_name,
+        status: targetRecord.status,
+        roles: accessContext.roles,
+        modules: accessContext.modules
       });
 
       const rawRefreshToken = CryptoService.generateRandomToken();
@@ -179,21 +203,65 @@ export class AuthController {
       expiry.setDate(expiry.getDate() + 7);
 
       await QueryService.saveRefreshToken(targetRecord.user_id, targetRecord.tenant_id, hashedRefresh, expiry);
-
       await QueryService.logEvent(targetRecord.tenant_id, targetRecord.user_id, 'USER_LOGIN', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', {});
 
-      return res.json({
-        accessToken,
-        refreshToken: rawRefreshToken,
-        user: {
-          id: targetRecord.user_id,
-          email: targetRecord.email,
-          firstName: targetRecord.first_name,
-          lastName: targetRecord.last_name,
-          status: targetRecord.status,
-          isAdmin: targetRecord.is_tenant_admin,
-        },
-      });
+      const userPayload = {
+        id: targetRecord.user_id,
+        email: targetRecord.email,
+        firstName: targetRecord.first_name,
+        lastName: targetRecord.last_name,
+        status: targetRecord.status,
+        isAdmin: targetRecord.is_tenant_admin,
+        roles: accessContext.roles,
+        modules: accessContext.modules
+      };
+
+      // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
+      if (redirectUri) {
+        // SECURITY PATCH: Open Redirect Prevention
+        const tenantSettings = await QueryService.getTenantSettings(targetRecord.tenant_id);
+        let isValidRedirect = false;
+
+        try {
+          const redirectHost = new URL(redirectUri).hostname;
+          
+          // Allow localhost for development
+          if (redirectHost === 'localhost' || redirectHost === '127.0.0.1') {
+            isValidRedirect = true;
+          } 
+          // Allow the tenant's officially registered custom domain
+          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
+            isValidRedirect = true;
+          }
+        } catch (e) {
+          return res.status(400).json({ error: 'Malformed redirect URI.' });
+        }
+
+        if (!isValidRedirect) {
+          console.warn(`[SECURITY] Blocked Open Redirect attempt to: ${redirectUri}`);
+          return res.status(403).json({ 
+            error: 'OAUTH_SECURITY_VIOLATION',
+            message: 'The requested application endpoint is not registered or trusted by your workspace. For your protection, this login attempt has been blocked.' 
+          });
+        }
+
+        // Generate a 32-byte secure hex string
+        const authCode = crypto.randomBytes(32).toString('hex');
+        
+        // Vault the tokens in Redis for exactly 60 seconds
+        const codePayload = JSON.stringify({ accessToken, refreshToken: rawRefreshToken, user: userPayload, tenantId: targetRecord.tenant_id });
+        await redisClient.setEx(`auth_code:${authCode}`, 60, codePayload);
+
+        // Construct the redirect URL safely
+        const finalUrl = new URL(redirectUri);
+        finalUrl.searchParams.append('code', authCode);
+
+        // Return the redirect directive to your React frontend
+        return res.json({ success: true, redirectUrl: finalUrl.toString() });
+      }
+
+      // STANDARD RETURN FOR MODULE_APP
+      return res.json({ accessToken, refreshToken: rawRefreshToken, user: userPayload });
     } catch (err) {
       next(err);
     }
@@ -202,7 +270,7 @@ export class AuthController {
   // --- 2. THE NEW SELECT WORKSPACE METHOD ---
   static async selectWorkspace(req: Request, res: Response, next: NextFunction) {
     try {
-      const { tempToken, tenantId, oldRefreshToken } = req.body;
+      const { tempToken, tenantId, oldRefreshToken, redirectUri } = req.body;
 
       if (!tempToken || !tenantId) {
         return res.status(400).json({ error: 'Token and Workspace ID are required' });
@@ -234,11 +302,20 @@ export class AuthController {
         await QueryService.revokeRefreshToken(hashedOldRefresh);
       }
 
+      // --- THE ENTERPRISE CONTEXT AGGREGATION ---
+      const accessContext = await QueryService.getUserAccessContext(user.id, user.tenant_id);
+
       // 3. Generate Final Credentials
       const accessToken = CryptoService.generateAccessToken({
         userId: user.id,
         tenantId: user.tenant_id,
         isAdmin: user.is_tenant_admin,
+        email: user.email,
+        firstName: user.first_name,
+        lastName: user.last_name,
+        status: user.status,
+        roles: accessContext.roles,
+        modules: accessContext.modules
       });
 
       const rawRefreshToken = CryptoService.generateRandomToken();
@@ -249,18 +326,56 @@ export class AuthController {
       await QueryService.saveRefreshToken(user.id, user.tenant_id, hashedRefresh, expiry);
       await QueryService.logEvent(user.tenant_id, user.id, 'USER_LOGIN', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', {});
 
-      return res.json({
-        accessToken,
-        refreshToken: rawRefreshToken,
-        user: {
-          id: user.id,
-          email: user.email,
-          firstName: user.first_name,
-          lastName: user.last_name,
-          status: user.status,
-          isAdmin: user.is_tenant_admin,
-        },
-      });
+      const userPayload = {
+        id: user.id, 
+        email: user.email, 
+        firstName: user.first_name, 
+        lastName: user.last_name, 
+        status: user.status, 
+        isAdmin: user.is_tenant_admin,
+        roles: accessContext.roles,
+        modules: accessContext.modules
+      };
+
+      // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
+      if (redirectUri) {
+        // SECURITY PATCH: Open Redirect Prevention
+        const tenantSettings = await QueryService.getTenantSettings(user.tenant_id);
+        let isValidRedirect = false;
+
+        try {
+          const redirectHost = new URL(redirectUri).hostname;
+          
+          // Allow localhost for development
+          if (redirectHost === 'localhost' || redirectHost === '127.0.0.1') {
+            isValidRedirect = true;
+          } 
+          // Allow the tenant's officially registered custom domain
+          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
+            isValidRedirect = true;
+          }
+        } catch (e) {
+          return res.status(400).json({ error: 'Malformed redirect URI.' });
+        }
+
+        if (!isValidRedirect) {
+          console.warn(`[SECURITY] Blocked Open Redirect attempt to: ${redirectUri}`);
+          return res.status(403).json({ 
+            error: 'OAUTH_SECURITY_VIOLATION',
+            message: 'The requested application endpoint is not registered or trusted by your workspace. For your protection, this login attempt has been blocked.' 
+          });
+        }
+        const authCode = crypto.randomBytes(32).toString('hex');
+        const codePayload = JSON.stringify({ accessToken, refreshToken: rawRefreshToken, user: userPayload, tenantId: user.tenant_id });
+        await redisClient.setEx(`auth_code:${authCode}`, 60, codePayload);
+
+        const finalUrl = new URL(redirectUri);
+        finalUrl.searchParams.append('code', authCode);
+
+        return res.json({ success: true, redirectUrl: finalUrl.toString() });
+      }
+
+      return res.json({ accessToken, refreshToken: rawRefreshToken, user: userPayload });
     } catch (err) {
       next(err);
     }
@@ -298,6 +413,68 @@ export class AuthController {
           companyName: w.company_name,
           logoUrl: w.logo_url
         }))
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- 4. THE NEW EXCHANGE ENDPOINT (For the SDK) ---
+  static async exchangeCode(req: ApiKeyRequest, res: Response, next: NextFunction) {
+    try {
+      const { code } = req.body;
+      const apiTenantId = req.tenantId; // Injected by the requireApiKey middleware
+
+      if (!code) return res.status(400).json({ error: 'Authorization code is required' });
+
+      // Pop the code payload from Redis
+      const codeKey = `auth_code:${code}`;
+      const dataStr = await redisClient.get(codeKey);
+
+      if (!dataStr) {
+        return res.status(401).json({ error: 'Invalid or expired authorization code' });
+      }
+
+      const data = JSON.parse(dataStr);
+
+      // CRITICAL SECURITY CHECK: Ensure this code actually belongs to the tenant asking for it!
+      if (data.tenantId !== apiTenantId) {
+        console.warn(`[SECURITY WARNING] Tenant ${apiTenantId} attempted to steal auth code meant for ${data.tenantId}`);
+        return res.status(403).json({ error: 'Unauthorized cross-tenant token exchange attempt' });
+      }
+
+      // Burn the code immediately so it can never be reused (Replay Attack Prevention)
+      await redisClient.del(codeKey);
+
+      // Return the tokens to the tenant's server!
+      return res.json({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+        user: data.user
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- FETCH PUBLIC TENANT BRANDING (For OAuth Redirect UX) ---
+  static async getTenantBranding(req: Request, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.params.tenantId as string;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant ID required' });
+
+      // Uses your existing QueryService method!
+      const settings = await QueryService.getTenantSettings(tenantId);
+      
+      if (!settings) {
+        return res.status(404).json({ error: 'Workspace not found' });
+      }
+
+      // ONLY return the safe, public cosmetic data
+      return res.json({
+        name: settings.name,
+        logoUrl: settings.logo_url,
+        themeColor: settings.theme_color
       });
     } catch (err) {
       next(err);
@@ -468,6 +645,33 @@ export class AuthController {
         return res.status(401).json({ error: 'Refresh token has expired' });
       }
 
+      // ==========================================
+      // BRANCH 1: SUPERADMIN REFRESH FLOW
+      // ==========================================
+      if (!tokenRecord.tenant_id) {
+        // Query the global identity matrix directly
+        const userRes = await pool.query('SELECT * FROM users WHERE id = $1', [tokenRecord.user_id]);
+        const user = userRes.rows[0];
+
+        // Ensure they still have SuperAdmin clearance and haven't been blacklisted
+        if (!user || !user.is_superadmin || user.is_blacklisted) {
+          return res.status(403).json({ error: 'SuperAdmin account invalid or blacklisted' });
+        }
+
+        // Generate a fresh Access Token using the 'SYSTEM' bypass string
+        const newAccessToken = CryptoService.generateAccessToken({
+          userId: user.id,
+          tenantId: 'SYSTEM', 
+          isAdmin: true,
+        });
+
+        return res.json({ accessToken: newAccessToken });
+      }
+
+      // ==========================================
+      // BRANCH 2: STANDARD WORKSPACE REFRESH FLOW
+      // ==========================================
+
       // Re-verify the user's status using strict multi-tenant validation
       const user = await QueryService.getUserByIdAndTenant(tokenRecord.user_id, tokenRecord.tenant_id);
       
@@ -475,11 +679,20 @@ export class AuthController {
         return res.status(401).json({ error: 'User account is suspended.' });
       }
 
+      // --- THE ENTERPRISE CONTEXT AGGREGATION ---
+      const accessContext = await QueryService.getUserAccessContext(user.id, tokenRecord.tenant_id);
+
       // Generate a fresh Access Token using your 15m expiration policy
       const newAccessToken = CryptoService.generateAccessToken({
         userId: user.id,
         tenantId: user.tenant_id,
         isAdmin: user.is_tenant_admin,
+        email: user.email,
+        firstName: user.first_name,
+        lastName: user.last_name,
+        status: user.status,
+        roles: accessContext.roles,
+        modules: accessContext.modules
       });
 
       return res.json({ accessToken: newAccessToken });

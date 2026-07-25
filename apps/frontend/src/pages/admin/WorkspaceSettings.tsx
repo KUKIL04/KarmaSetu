@@ -1,17 +1,28 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { InputField } from '../../components/ui/InputField';
-import { Building2, Globe, Palette, Save, Loader2, Settings, UploadCloud, CheckCircle } from 'lucide-react';
+import { Building2, Globe, Palette, Save, Loader2, Settings, UploadCloud, Terminal, Key, Trash2, Copy, Check, AlertTriangle } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 import { useAuth } from '../../hooks/useAuth';
 
 export default function WorkspaceSettings() {
+  // Branding States
   const [formData, setFormData] = useState({
     name: '',
     customDomain: '',
     logoUrl: '',
     themeColor: '#C7923E',
   });
+
+  const [tenantId, setTenantId] = useState<string>('');
+
+  // API Key States
+  const [apiKeys, setApiKeys] = useState<any[]>([]);
+  const [newKeyName, setNewKeyName] = useState('');
+  const [generatedKey, setGeneratedKey] = useState<{ rawKey: string, name: string } | null>(null);
+  const [isFetchingKeys, setIsFetchingKeys] = useState(true);
+  const [isGeneratingKey, setIsGeneratingKey] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
 
   const { refreshBranding } = useAuth();
   const [isLoading, setIsLoading] = useState(true);
@@ -21,12 +32,14 @@ export default function WorkspaceSettings() {
 
   useEffect(() => {
     fetchSettings();
+    fetchApiKeys();
   }, []);
 
   const fetchSettings = async () => {
     try {
       const data = await AdminAPI.getSettings();
       if (data) {
+        setTenantId(data.id);
         setFormData({
           name: data.name || '',
           customDomain: data.custom_domain || '',
@@ -38,6 +51,17 @@ export default function WorkspaceSettings() {
       notify('error', 'Failed to fetch workspace configurations.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const fetchApiKeys = async () => {
+    try {
+      const keys = await AdminAPI.getApiKeys();
+      setApiKeys(Array.isArray(keys) ? keys : []);
+    } catch (err) {
+      console.error("Failed to fetch API keys");
+    } finally {
+      setIsFetchingKeys(false);
     }
   };
 
@@ -90,15 +114,52 @@ export default function WorkspaceSettings() {
     }
   };
 
+  // --- API KEY HANDLERS ---
+  const handleGenerateKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newKeyName) return;
+    setIsGeneratingKey(true);
+    try {
+      const res = await AdminAPI.createApiKey(newKeyName);
+      setApiKeys([res.keyData, ...apiKeys]);
+      setGeneratedKey({ rawKey: res.rawApiKey, name: res.keyData.name });
+      setNewKeyName('');
+      notify('success', 'API Key generated securely.');
+    } catch (err: any) {
+      notify('error', err.response?.data?.error || 'Failed to generate API Key');
+    } finally {
+      setIsGeneratingKey(false);
+    }
+  };
+
+  const handleRevokeKey = async (id: string) => {
+    if (!window.confirm("Are you sure you want to revoke this API Key? Any external services using it will immediately lose access.")) return;
+    try {
+      await AdminAPI.revokeApiKey(id);
+      setApiKeys(apiKeys.filter(key => key.id !== id));
+      notify('success', 'API Key revoked and permanently destroyed.');
+    } catch (err: any) {
+      notify('error', err.response?.data?.error || 'Failed to revoke API Key');
+    }
+  };
+
+  const copyToClipboard = () => {
+    if (generatedKey) {
+      navigator.clipboard.writeText(generatedKey.rawKey);
+      setKeyCopied(true);
+      setTimeout(() => setKeyCopied(false), 2000);
+    }
+  };
+
   return (
-    <div className="max-w-4xl mx-auto space-y-8">
+    <div className="max-w-4xl mx-auto space-y-8 pb-12">
       <div>
         <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">Workspace Settings</h1>
-        <p className="text-slate-500 mt-2 font-medium">Manage corporate identity, themes, and tenant configurations.</p>
+        <p className="text-slate-500 mt-2 font-medium">Manage corporate identity, themes, and developer integrations.</p>
       </div>
 
       {message.text && (
-        <div className={`px-4 py-3 rounded-2xl text-sm font-bold uppercase tracking-widest ${message.type === 'error' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'}`}>
+        <div className={`px-4 py-3 rounded-2xl text-sm font-bold uppercase tracking-widest animate-in fade-in slide-in-from-top-2 ${message.type === 'error' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'}`}>
           {message.text}
         </div>
       )}
@@ -108,112 +169,242 @@ export default function WorkspaceSettings() {
           <Loader2 className="w-6 h-6 animate-spin mr-3" /> Loading Configurations...
         </div>
       ) : (
-        <div className="embossed-card p-8 sm:p-10">
-          <h2 className="text-xl font-bold text-slate-700 mb-8 flex items-center border-b border-slate-300/50 pb-4">
-            <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
-              <Settings className="w-5 h-5 text-gamboge-600" />
-            </div>
-            Branding & Identity
-          </h2>
+        <>
+          {/* BRANDING SECTION */}
+          <div className="embossed-card p-8 sm:p-10">
+            <h2 className="text-xl font-bold text-slate-700 mb-8 flex items-center border-b border-slate-300/50 pb-4">
+              <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
+                <Settings className="w-5 h-5 text-gamboge-600" />
+              </div>
+              Branding & Identity
+            </h2>
 
-          <form onSubmit={handleSubmit} className="space-y-8">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              <InputField 
-                label="Company Name" 
-                name="name" 
-                value={formData.name} 
-                onChange={handleChange} 
-                required 
-                icon={<Building2 />} 
-              />
-              
-              <InputField 
-                label="Custom Domain" 
-                name="customDomain" 
-                placeholder="app.yourcompany.com" 
-                value={formData.customDomain} 
-                onChange={handleChange} 
-                icon={<Globe />} 
-              />
-            </div>
+            <form onSubmit={handleSubmit} className="space-y-8">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <InputField 
+                  label="Company Name" 
+                  name="name" 
+                  value={formData.name} 
+                  onChange={handleChange} 
+                  required 
+                  icon={<Building2 />} 
+                />
+                
+                <InputField 
+                  label="Custom Domain" 
+                  name="customDomain" 
+                  placeholder="app.yourcompany.com" 
+                  value={formData.customDomain} 
+                  onChange={handleChange} 
+                  icon={<Globe />} 
+                />
+              </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-              
-              {/* File Upload Dropzone */}
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
-                  Corporate Logo
-                </label>
-                <div 
-                  {...getRootProps()} 
-                  className={`inner-depth p-6 rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 ${
-                    isDragActive ? 'border-gamboge-500 bg-gamboge-50/50' : 'border-transparent hover:bg-slate-100'
-                  }`}
-                >
-                  <input {...getInputProps()} />
-                  
-                  {isUploading ? (
-                    <Loader2 className="w-8 h-8 text-gamboge-500 animate-spin mb-2" />
-                  ) : formData.logoUrl ? (
-                    <div className="relative group">
-                      <img 
-                        src={formData.logoUrl.startsWith('http') ? formData.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${formData.logoUrl}`} 
-                        alt="Logo Preview" 
-                        className="h-16 object-contain mb-2 rounded-lg"
-                      />
-                      <div className="absolute inset-0 bg-slate-900/50 rounded-lg opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                        <span className="text-white text-[10px] font-bold uppercase tracking-widest">Replace</span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
+                    Corporate Logo
+                  </label>
+                  <div 
+                    {...getRootProps()} 
+                    className={`inner-depth p-6 rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 ${
+                      isDragActive ? 'border-gamboge-500 bg-gamboge-50/50' : 'border-transparent hover:bg-slate-100'
+                    }`}
+                  >
+                    <input {...getInputProps()} />
+                    
+                    {isUploading ? (
+                      <Loader2 className="w-8 h-8 text-gamboge-500 animate-spin mb-2" />
+                    ) : formData.logoUrl ? (
+                      <div className="relative group">
+                        <img 
+                          src={formData.logoUrl.startsWith('http') ? formData.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${formData.logoUrl}`} 
+                          alt="Logo Preview" 
+                          className="h-16 object-contain mb-2 rounded-lg"
+                        />
+                        <div className="absolute inset-0 bg-slate-900/50 rounded-lg opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                          <span className="text-white text-[10px] font-bold uppercase tracking-widest">Replace</span>
+                        </div>
                       </div>
+                    ) : (
+                      <UploadCloud className={`w-10 h-10 mb-3 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
+                    )}
+                    
+                    <p className="text-sm font-bold text-slate-700">
+                      {isDragActive ? 'Drop image here...' : formData.logoUrl ? 'Update Logo' : 'Drag & Drop Logo'}
+                    </p>
+                    <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-widest mt-1">PNG, JPG, SVG (Max 5MB)</p>
+                  </div>
+                </div>
+                
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
+                    Brand Theme Color
+                  </label>
+                  <div className="flex space-x-3 group relative">
+                    <div className="absolute left-4 top-3 bg-lightgray rounded-lg z-10 pointer-events-none">
+                       <Palette className="w-5 h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" />
                     </div>
-                  ) : (
-                    <UploadCloud className={`w-10 h-10 mb-3 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
-                  )}
-                  
-                  <p className="text-sm font-bold text-slate-700">
-                    {isDragActive ? 'Drop image here...' : formData.logoUrl ? 'Update Logo' : 'Drag & Drop Logo'}
-                  </p>
-                  <p className="text-[10px] text-slate-500 font-semibold uppercase tracking-widest mt-1">PNG, JPG, SVG (Max 5MB)</p>
+                    <input 
+                      type="color" 
+                      name="themeColor" 
+                      value={formData.themeColor} 
+                      onChange={handleChange} 
+                      className="h-[52px] w-16 rounded-2xl cursor-pointer embossed-input p-1.5 pl-8 shrink-0"
+                    />
+                    <input 
+                      type="text" 
+                      name="themeColor" 
+                      value={formData.themeColor} 
+                      onChange={handleChange} 
+                      className="flex-1 embossed-input px-4 rounded-2xl text-sm font-bold text-slate-700 uppercase tracking-widest outline-none"
+                    />
+                  </div>
                 </div>
               </div>
-              
+
+              <div className="pt-6 border-t border-slate-300/50 flex justify-end">
+                <button 
+                  type="submit" 
+                  disabled={isSaving}
+                  className="shine-btn flex items-center py-4 px-10 text-white font-bold rounded-2xl text-sm tracking-widest uppercase disabled:opacity-50"
+                >
+                  {isSaving ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <Save className="w-5 h-5 mr-2" />}
+                  <span>Save Configuration</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* DEVELOPER SETTINGS SECTION */}
+          <div className="embossed-card p-8 sm:p-10">
+            <h2 className="text-xl font-bold text-slate-700 mb-2 flex items-center">
+              <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
+                <Terminal className="w-5 h-5 text-gamboge-600" />
+              </div>
+              Developer Integrations
+            </h2>
+            <p className="text-sm text-slate-500 font-medium mb-8 ml-12">
+              Generate API keys to authenticate server-to-server requests using the AuthEntry Node SDK.
+            </p>
+
+            {/* NEW: Display Tenant ID for Developers */}
+            <div className="ml-12 mb-8 p-4 bg-slate-50 border border-slate-200/60 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
-                  Brand Theme Color
-                </label>
-                <div className="flex space-x-3 group relative">
-                  <div className="absolute left-4 top-3 bg-lightgray rounded-lg z-10 pointer-events-none">
-                     <Palette className="w-5 h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" />
-                  </div>
-                  <input 
-                    type="color" 
-                    name="themeColor" 
-                    value={formData.themeColor} 
-                    onChange={handleChange} 
-                    className="h-[52px] w-16 rounded-2xl cursor-pointer embossed-input p-1.5 pl-8"
-                  />
-                  <input 
-                    type="text" 
-                    name="themeColor" 
-                    value={formData.themeColor} 
-                    onChange={handleChange} 
-                    className="flex-1 embossed-input px-4 rounded-2xl text-sm font-bold text-slate-700 uppercase tracking-widest outline-none"
-                  />
-                </div>
+                <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest">Workspace ID (Tenant ID)</h3>
+                <p className="text-sm text-slate-600 mt-1 font-medium">
+                  Append this to your login redirect URI as <code className="bg-slate-200 px-1 py-0.5 rounded text-slate-800">targetTenantId</code>
+                </p>
+              </div>
+              <div className="flex items-center space-x-3 bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm shrink-0">
+                <code className="text-slate-700 font-bold text-sm select-all">
+                  {tenantId || 'Loading...'}
+                </code>
               </div>
             </div>
 
-            <div className="pt-6 border-t border-slate-300/50 flex justify-end">
-              <button 
-                type="submit" 
-                disabled={isSaving}
-                className="shine-btn flex items-center py-4 px-10 text-white font-bold rounded-2xl text-sm tracking-widest uppercase disabled:opacity-50"
+            {/* Generate Key Input */}
+            <form onSubmit={handleGenerateKey} className="flex flex-col sm:flex-row gap-4 mb-8 pl-12">
+              <div className="relative flex-1">
+                <Key className="w-4 h-4 absolute left-4 top-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Key Identifier (e.g., Production Server)"
+                  value={newKeyName}
+                  onChange={(e) => setNewKeyName(e.target.value)}
+                  className="embossed-input w-full pl-10 pr-4 py-3 rounded-2xl text-sm font-bold text-slate-700 outline-none placeholder-slate-400"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!newKeyName || isGeneratingKey}
+                className="shine-btn shrink-0 flex items-center justify-center py-3 px-8 text-white font-bold rounded-2xl text-xs tracking-widest uppercase disabled:opacity-50"
               >
-                {isSaving ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <Save className="w-5 h-5 mr-2" />}
-                <span>Save Configuration</span>
+                {isGeneratingKey ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : 'Generate Key'}
               </button>
+            </form>
+
+            {/* ONE-TIME RAW KEY DISPLAY */}
+            {generatedKey && (
+              <div className="ml-12 mb-8 bg-amber-50 border border-amber-200 rounded-3xl p-6 shadow-inner animate-in fade-in slide-in-from-top-4">
+                <div className="flex items-start mb-4">
+                  <AlertTriangle className="w-6 h-6 text-amber-600 mr-3 shrink-0" />
+                  <div>
+                    <h3 className="font-bold text-amber-900">Secure Your API Key</h3>
+                    <p className="text-sm text-amber-700 mt-1 font-medium">
+                      This is the only time this key will be displayed. Copy it now and store it in your secure environment variables.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between bg-white/60 p-4 rounded-2xl border border-amber-200/60">
+                  <code className="text-amber-900 font-bold text-sm tracking-wider mr-4 break-all">
+                    {generatedKey.rawKey}
+                  </code>
+                  <button 
+                    onClick={copyToClipboard} 
+                    className="p-2.5 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-xl transition-colors shrink-0"
+                    title="Copy to Clipboard"
+                  >
+                    {keyCopied ? <Check className="w-5 h-5 text-green-600" /> : <Copy className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* EXISTING KEYS TABLE */}
+            <div className="ml-12">
+              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-4">Active API Keys</h3>
+              
+              {isFetchingKeys ? (
+                <div className="flex items-center text-slate-500 font-bold uppercase tracking-widest text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" /> Fetching Keys...
+                </div>
+              ) : apiKeys.length === 0 ? (
+                <div className="inner-depth p-6 rounded-3xl text-center">
+                  <Key className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+                  <p className="text-sm text-slate-500 font-medium">No active API keys found.</p>
+                </div>
+              ) : (
+                <div className="inner-depth p-2 rounded-3xl overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-300 text-slate-400 text-[10px] uppercase tracking-widest">
+                        <th className="py-3 px-4 font-bold">Identifier</th>
+                        <th className="py-3 px-4 font-bold">Key Prefix</th>
+                        <th className="py-3 px-4 font-bold">Created</th>
+                        <th className="py-3 px-4 font-bold text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {apiKeys.map(key => (
+                        <tr key={key.id} className="border-b border-slate-300/50 hover:bg-slate-50 transition-colors last:border-0">
+                          <td className="py-4 px-4 font-bold text-slate-700 text-sm">
+                            {key.name}
+                          </td>
+                          <td className="py-4 px-4 text-sm text-slate-500 font-mono font-bold tracking-wider">
+                            {key.key_prefix}••••••••
+                          </td>
+                          <td className="py-4 px-4 text-xs text-slate-500 font-medium">
+                            {new Date(key.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="py-4 px-4 text-right">
+                            <button 
+                              onClick={() => handleRevokeKey(key.id)}
+                              className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 shadow-sm font-bold p-2 rounded-xl transition-all inline-flex items-center"
+                              title="Revoke Key"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          </form>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

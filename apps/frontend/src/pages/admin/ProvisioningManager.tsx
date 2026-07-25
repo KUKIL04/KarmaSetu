@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { InputField } from '../../components/ui/InputField';
-import { Link as LinkIcon, Check, Copy, Loader2, UserCheck } from 'lucide-react';
+import { Link as LinkIcon, Check, Copy, Loader2, UserCheck , X, AlertTriangle} from 'lucide-react';
 
 export default function ProvisioningManager() {
   // Invite States
   const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteExpireHours, setInviteExpireHours] = useState(24);
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedLink, setGeneratedLink] = useState('');
   const [copied, setCopied] = useState(false);
@@ -19,6 +20,8 @@ export default function ProvisioningManager() {
   
   // Controlled state for checkbox selections
   const [selections, setSelections] = useState<Record<string, { modules: string[], roles: string[] }>>({});
+  const [pendingInvitations, setPendingInvitations] = useState<any[]>([]);
+  const [revokeModal, setRevokeModal] = useState<{isOpen: boolean, inviteId: string | null, email: string}>({ isOpen: false, inviteId: null, email: '' });
 
   useEffect(() => {
     fetchData();
@@ -27,14 +30,16 @@ export default function ProvisioningManager() {
   const fetchData = async () => {
     setIsLoadingQueue(true);
     try {
-      const [usersRes, modulesRes, rolesRes] = await Promise.all([
+      const [usersRes, modulesRes, rolesRes, invitesRes] = await Promise.all([
         AdminAPI.getUsers().catch(() => []),
         AdminAPI.getModules().catch(() => []),
-        AdminAPI.getRoles().catch(() => [])
+        AdminAPI.getRoles().catch(() => []),
+        AdminAPI.getPendingInvitations().catch(() => [])
       ]);
       setUsers(Array.isArray(usersRes) ? usersRes : []);
       setModules(Array.isArray(modulesRes) ? modulesRes : []);
       setRoles(Array.isArray(rolesRes) ? rolesRes : []);
+      setPendingInvitations(Array.isArray(invitesRes) ? invitesRes : []);
     } catch (err) {
       notify('error', 'Failed to fetch provisioning data.');
     } finally {
@@ -51,14 +56,14 @@ export default function ProvisioningManager() {
     e.preventDefault();
     setIsGenerating(true);
     try {
-      const res = await AdminAPI.inviteUser(inviteEmail);
+      const res = await AdminAPI.inviteUser(inviteEmail, inviteExpireHours);
       if (res.existingUser) {
         // Global User Logic: No link to share, just notify and refresh the queue!
         notify('success', res.message);
         setGeneratedLink(''); 
         fetchData(); // This instantly repopulates the Waiting Room table!
       } else {
-        // New User Logic: Show the copyable invite link
+        // Show the copyable invite link
         let linkToShare = res.inviteLink;
         if (!linkToShare.includes('http')) {
           linkToShare = `${window.location.origin}/register?token=${res.inviteLink}`;
@@ -66,6 +71,7 @@ export default function ProvisioningManager() {
         setGeneratedLink(linkToShare);
         notify('success', res.message || 'Invitation link generated and dispatched to mail.');
       }
+      fetchData();
       setInviteEmail('');
     } catch (err: any) {
       // This will natively catch the 400 error if the user is already in the workspace!
@@ -73,6 +79,19 @@ export default function ProvisioningManager() {
     }
     finally {
       setIsGenerating(false);
+    }
+  };
+
+  const executeRevokeInvite = async () => {
+    if (!revokeModal.inviteId) return;
+    
+    try {
+      await AdminAPI.revokeInvitation(revokeModal.inviteId);
+      notify('success', 'Invitation link permanently revoked.');
+      fetchData(); // Refresh the tables
+      setRevokeModal({ isOpen: false, inviteId: null, email: '' }); // Close modal on success
+    } catch (err: any) {
+      notify('error', err.response?.data?.error || 'Failed to revoke invitation');
     }
   };
 
@@ -121,40 +140,123 @@ export default function ProvisioningManager() {
         </div>
       )}
 
-      {/* Generate Invite Panel */}
-      <div className="embossed-card p-8 w-full lg:w-1/2">
-        <h2 className="text-xl font-bold text-slate-700 mb-6 flex items-center">
-          <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
-            <LinkIcon className="w-5 h-5 text-gamboge-600" />
-          </div>
-          Generate Invitation
-        </h2>
-        <form onSubmit={handleGenerateInvite} className="space-y-4">
-          <InputField label="Employee Email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required />
-          <button 
-            type="submit" 
-            disabled={isGenerating || !inviteEmail}
-            className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50"
-          >
-            {isGenerating ? (
-              <><Loader2 className="w-5 h-5 animate-spin mr-2" /> Dispatching Invite...</>
-            ) : (
-              'Create Secure Link'
-            )}
-          </button>
-        </form>
-
-        {generatedLink && (
-          <div className="mt-6 p-5 inner-depth rounded-2xl animate-in fade-in slide-in-from-top-4">
-            <p className="text-xs text-slate-500 mb-2 font-bold uppercase tracking-widest">Share this link:</p>
-            <div className="flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-300">
-              <code className="text-gamboge-700 text-sm truncate mr-4 font-semibold">{generatedLink}</code>
-              <button onClick={() => { navigator.clipboard.writeText(generatedLink); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="text-slate-400 hover:text-slate-700 p-2 shrink-0">
-                {copied ? <Check className="w-5 h-5 text-green-500" /> : <Copy className="w-5 h-5" />}
-              </button>
+      {/* Top Section: Side-by-Side Panels */}
+      <div className="flex flex-col lg:flex-row gap-8 w-full">
+        
+        {/* LEFT: Generate Invite Panel */}
+        <div className="embossed-card p-8 w-full lg:w-2/5 flex flex-col">
+          <h2 className="text-xl font-bold text-slate-700 mb-6 flex items-center">
+            <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
+              <LinkIcon className="w-5 h-5 text-gamboge-600" />
             </div>
-          </div>
-        )}
+            Generate Invitation
+          </h2>
+          <form onSubmit={handleGenerateInvite} className="space-y-4 flex-grow">
+            <div className="flex gap-4">
+              <div className="flex-1">
+                <InputField label="Employee Email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required />
+              </div>
+              <div className="w-1/3">
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Expiry</label>
+                <select 
+                  value={inviteExpireHours} 
+                  onChange={(e) => setInviteExpireHours(Number(e.target.value))} 
+                  className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-gamboge-500"
+                >
+                  <option value={12}>12 Hours</option>
+                  <option value={24}>24 Hours</option>
+                  <option value={48}>48 Hours</option>
+                  <option value={168}>7 Days</option>
+                </select>
+              </div>
+            </div>
+            <button 
+              type="submit" 
+              disabled={isGenerating || !inviteEmail}
+              className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50"
+            >
+              {isGenerating ? (
+                <><Loader2 className="w-5 h-5 animate-spin mr-2" /> Dispatching...</>
+              ) : (
+                'Create Secure Link'
+              )}
+            </button>
+          </form>
+
+          {generatedLink && (
+            <div className="mt-6 p-5 inner-depth rounded-2xl animate-in fade-in slide-in-from-top-4">
+              <p className="text-xs text-slate-500 mb-2 font-bold uppercase tracking-widest">Share this link:</p>
+              <div className="flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-300">
+                <code className="text-gamboge-700 text-sm truncate mr-4 font-semibold">{generatedLink}</code>
+                <button onClick={() => { navigator.clipboard.writeText(generatedLink); setCopied(true); setTimeout(() => setCopied(false), 2000); }} className="text-slate-400 hover:text-slate-700 p-2 shrink-0">
+                  {copied ? <Check className="w-5 h-5 text-green-500" /> : <Copy className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT: Sent & Active Invitations */}
+        <div className="embossed-card p-8 w-full lg:w-3/5">
+          <h2 className="text-xl font-bold text-slate-700 mb-6 flex items-center">
+            <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner">
+              <LinkIcon className="w-5 h-5 text-gamboge-600" />
+            </div>
+            Active Sent Links
+          </h2>
+          
+          {isLoadingQueue ? (
+             <div className="flex items-center justify-center py-12 text-slate-500 font-bold uppercase tracking-widest text-sm">
+               <Loader2 className="w-5 h-5 animate-spin mr-3" /> Loading Links...
+             </div>
+          ) : (
+            <div className="inner-depth p-4 rounded-3xl overflow-x-auto">
+              <table className="w-full text-left border-collapse min-w-[500px]">
+                <thead>
+                  <tr className="border-b border-slate-300 text-slate-500 text-[10px] uppercase tracking-widest">
+                    <th className="py-3 px-4 font-bold">Email Target</th>
+                    <th className="py-3 px-4 font-bold">Expires At</th>
+                    <th className="py-3 px-4 font-bold text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingInvitations.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className="py-8 text-center text-slate-500 font-medium text-sm">
+                        No pending links.
+                      </td>
+                    </tr>
+                  ) : (
+                    pendingInvitations.map(invite => (
+                      <tr key={invite.id} className="border-b border-slate-300/50 hover:bg-slate-50">
+                        <td className="py-4 px-4">
+                          <div className="font-bold text-slate-700 text-sm">{invite.email}</div>
+                          <div className="text-[10px] text-slate-400 font-semibold mt-1">Sent: {new Date(invite.created_at).toLocaleDateString()}</div>
+                        </td>
+                        <td className="py-4 px-4 text-xs font-semibold text-gamboge-600">
+                          {new Date(invite.expires_at).toLocaleString()}
+                        </td>
+                        <td className="py-4 px-4 text-right">
+                          <div className="flex items-center justify-end gap-3">
+                            <span className="px-2 py-1 bg-blue-100 text-blue-700 font-bold text-[10px] rounded-md uppercase tracking-wider">
+                              Unused
+                            </span>
+                            <button 
+                              onClick={() => setRevokeModal({ isOpen: true, inviteId: invite.id, email: invite.email })}
+                              className="text-xs font-bold text-red-500 hover:text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg transition-colors"
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Approvals Queue */}
@@ -259,6 +361,53 @@ export default function ProvisioningManager() {
           </div>
         )}
       </div>
+      {/* Custom Revoke Confirmation Modal */}
+      {revokeModal.isOpen && revokeModal.inviteId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div className="embossed-card p-8 w-full max-w-md animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-start mb-6">
+              <div className="flex items-center">
+                <div className="p-3 rounded-2xl mr-4 shadow-inner bg-red-100 text-red-600">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800 tracking-tight">
+                    Revoke Active Link
+                  </h3>
+                  <p className="text-xs font-bold text-slate-500 mt-1 truncate max-w-[200px]">
+                    Target: {revokeModal.email}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setRevokeModal({ isOpen: false, inviteId: null, email: '' })}
+                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-500 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="inner-depth p-4 rounded-3xl mb-6 text-sm font-medium text-slate-600 leading-relaxed">
+              This will <strong className="text-red-500">instantly invalidate</strong> the pending invitation link for this employee. Any attempts to use this specific link to join the workspace will fail.
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={() => setRevokeModal({ isOpen: false, inviteId: null, email: '' })}
+                className="flex-1 py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={executeRevokeInvite}
+                className="flex-1 py-3 px-4 bg-red-500 hover:bg-red-600 text-white font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors shadow-sm"
+              >
+                Revoke Link
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

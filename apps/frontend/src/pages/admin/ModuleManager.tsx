@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
-import { LayoutGrid, Users, Loader2, ShieldMinus, Search, Plus, X, CheckSquare } from 'lucide-react';
+import { LayoutGrid, Users, Loader2, ShieldMinus, Search, Plus, X, CheckSquare, AlertTriangle } from 'lucide-react';
 
 export default function ModuleManager() {
   const [modules, setModules] = useState<any[]>([]);
@@ -23,6 +23,15 @@ export default function ModuleManager() {
   const [newModuleName, setNewModuleName] = useState('');
   const [newModuleDesc, setNewModuleDesc] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [revokeModal, setRevokeModal] = useState<{
+    isOpen: boolean,
+    userId: string | null, 
+    userName: string}
+  >({ 
+      isOpen: false, 
+      userId: null, 
+      userName: '' 
+  });
 
   useEffect(() => {
     const fetchModules = async () => {
@@ -84,12 +93,13 @@ export default function ModuleManager() {
     }
   };
 
-  const handleRevokeAccess = async (userId: string) => {
-    if (!selectedModule) return;
+ const executeRevokeAccess = async () => {
+    if (!selectedModule || !revokeModal.userId) return;
     try {
-      await AdminAPI.revokeModuleAccess(userId, selectedModule.id);
+      await AdminAPI.revokeModuleAccess(revokeModal.userId, selectedModule.id);
       notify('success', 'Access revoked successfully.');
-      setAuthorizedUsers(prev => prev.filter(u => u.id !== userId));
+      setAuthorizedUsers(prev => prev.filter(u => u.id !== revokeModal.userId));
+      setRevokeModal({ isOpen: false, userId: null, userName: '' });
     } catch (err: any) {
       notify('error', err.response?.data?.error || 'Failed to revoke access');
     }
@@ -271,7 +281,7 @@ export default function ModuleManager() {
                             </td>
                             <td className="py-4 px-6 text-right">
                               <button 
-                                onClick={() => handleRevokeAccess(user.id)}
+                                onClick={() => setRevokeModal({ isOpen: true, userId: user.id, userName: `${user.first_name} ${user.last_name}` })}
                                 className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 shadow-sm font-bold py-2 px-4 rounded-xl text-xs uppercase tracking-widest transition-all flex items-center ml-auto"
                               >
                                 <ShieldMinus className="w-4 h-4 mr-2" /> Revoke
@@ -409,6 +419,53 @@ export default function ModuleManager() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* REVOKE MODULE ACCESS MODAL */}
+      {revokeModal.isOpen && revokeModal.userId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+          <div className="embossed-card p-8 w-full max-w-md animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-start mb-6">
+              <div className="flex items-center">
+                <div className="p-3 rounded-2xl mr-4 shadow-inner bg-red-100 text-red-600">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800 tracking-tight">
+                    Revoke Module Access
+                  </h3>
+                  <p className="text-xs font-bold text-slate-500 mt-1 truncate max-w-[200px]">
+                    Target: {revokeModal.userName}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setRevokeModal({ isOpen: false, userId: null, userName: '' })}
+                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-500 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="inner-depth p-4 rounded-3xl mb-6 text-sm font-medium text-slate-600 leading-relaxed">
+              This will <strong className="text-red-500">instantly revoke</strong> {revokeModal.userName}'s access to <strong className="text-slate-800">{selectedModule?.name}</strong>. They will lose all permissions associated with this asset immediately.
+            </div>
+
+            <div className="flex gap-4">
+              <button
+                onClick={() => setRevokeModal({ isOpen: false, userId: null, userName: '' })}
+                className="flex-1 py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={executeRevokeAccess}
+                className="flex-1 py-3 px-4 bg-red-500 hover:bg-red-600 text-white font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors shadow-sm"
+              >
+                Revoke Access
+              </button>
+            </div>
           </div>
         </div>
       )}

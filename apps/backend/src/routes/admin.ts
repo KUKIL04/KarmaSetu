@@ -1,13 +1,29 @@
 import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller.js';
+import { ApiKeyController } from '../controllers/apikey.controller.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.js';
 import { uploadLogo } from '../middlewares/upload.js';
 
 const router = Router();
 
 router.post('/invite', requireAuth, requireAdmin, AdminController.inviteUser);
+
+router.get('/invitations', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.getPendingInvitations(req as any, res, next)
+);
+
+router.delete('/invitations/:inviteId', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.revokeInvitation(req as any, res, next)
+);
+
 router.post('/modules', requireAuth, requireAdmin, AdminController.registerModule);
+
 router.post('/grant-access', requireAuth, requireAdmin, AdminController.grantUserAccess);
+
 router.get('/modules', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
@@ -125,6 +141,25 @@ router.post('/settings/logo',
   (req, res, next) => requireAuth(req, res, next),
   uploadLogo.single('logo'), // 'logo' must match the FormData field name from React
   (req, res, next) => AdminController.uploadWorkspaceLogo(req as any, res, next)
+);
+
+// -- API Key & Developer Tools --
+router.post('/api-keys', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => ApiKeyController.createKey(req as any, res, next)
+);
+
+router.get('/api-keys', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => ApiKeyController.listKeys(req as any, res, next)
+);
+
+router.delete('/api-keys/:id', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => ApiKeyController.revokeKey(req as any, res, next)
 );
 
 export default router;

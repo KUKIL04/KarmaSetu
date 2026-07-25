@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { AuthAPI } from '../../api/auth.api';
 
 interface AuthLayoutProps {
   children: React.ReactNode;
@@ -10,29 +11,46 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
   const [branding, setBranding] = useState<{name?: string, logoUrl?: string, themeColor?: string}>({});
 
   useEffect(() => {
-    // 1. Attempt to grab branding from tenantSettings (logged in) OR tempBranding (invite link)
-    const storedBranding = localStorage.getItem('tenantSettings') || localStorage.getItem('tempBranding');
-    
-    if (storedBranding) {
-      try {
-        const parsed = JSON.parse(storedBranding);
-        setBranding(parsed);
-        
-        // 2. Programmatically apply the theme color to the root if it exists
-        if (parsed.themeColor) {
-          const root = document.documentElement;
-          root.style.setProperty('--theme-500', parsed.themeColor);
-          
-          // Generate hover variants dynamically
-          const adjustColor = (color: string, amount: number) => {
-            return '#' + color.replace(/^#/, '').replace(/../g, color => ('0'+Math.min(255, Math.max(0, parseInt(color, 16) + amount)).toString(16)).substr(-2));
-          };
-          root.style.setProperty('--theme-400', adjustColor(parsed.themeColor, 20));
-          root.style.setProperty('--theme-600', adjustColor(parsed.themeColor, -20));
-          root.style.setProperty('--theme-700', adjustColor(parsed.themeColor, -40));
+    // 1. HELPER: Apply the CSS variables to the document root
+    const applyThemeToDOM = (themeColor: string) => {
+      const root = document.documentElement;
+      root.style.setProperty('--theme-500', themeColor);
+      
+      const adjustColor = (color: string, amount: number) => {
+        return '#' + color.replace(/^#/, '').replace(/../g, color => ('0'+Math.min(255, Math.max(0, parseInt(color, 16) + amount)).toString(16)).substr(-2));
+      };
+      root.style.setProperty('--theme-400', adjustColor(themeColor, 20));
+      root.style.setProperty('--theme-600', adjustColor(themeColor, -20));
+      root.style.setProperty('--theme-700', adjustColor(themeColor, -40));
+    };
+
+    // 2. CHECK URL FOR OAUTH REDIRECT TARGET
+    const searchParams = new URLSearchParams(window.location.search);
+    const targetTenantId = searchParams.get('targetTenantId');
+
+    if (targetTenantId) {
+      // DYNAMIC OAUTH FLOW: Fetch the specific tenant's branding from the server
+      AuthAPI.getTenantBranding(targetTenantId)
+        .then((data) => {
+          setBranding(data);
+          if (data.themeColor) applyThemeToDOM(data.themeColor);
+        })
+        .catch((err) => {
+          // SECURITY PATCH: If the target ID is completely invalid, purge the URL
+          console.warn('Invalid target tenant ID detected. Stripping parameters.');
+          window.location.href = window.location.pathname;
+        });
+    } else {
+      // STANDARD FLOW: Attempt to grab branding from local cache
+      const storedBranding = localStorage.getItem('tenantSettings') || localStorage.getItem('tempBranding');
+      if (storedBranding) {
+        try {
+          const parsed = JSON.parse(storedBranding);
+          setBranding(parsed);
+          if (parsed.themeColor) applyThemeToDOM(parsed.themeColor);
+        } catch (e) {
+          console.error("Failed to parse branding data");
         }
-      } catch (e) {
-        console.error("Failed to parse branding data");
       }
     }
   }, []);

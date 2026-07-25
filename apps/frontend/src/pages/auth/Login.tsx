@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import { InputField } from '../../components/ui/InputField';
 import { AuthAPI } from '../../api/auth.api';
 import { useAuth } from '../../hooks/useAuth';
-import { Loader2, Mail, Lock, Building2, ArrowRight, ArrowLeft, ShieldAlert, AlertTriangle } from 'lucide-react';
+import { Loader2, Mail, Lock, Building2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import AuthLayout from '../../components/layout/AuthLayout';
 
 interface TenantOption {
@@ -17,7 +17,9 @@ export default function Login() {
   const location = useLocation();
   const { login } = useAuth();
   
-  const [step, setStep] = useState<'CREDENTIALS' | 'WORKSPACE_SELECT' | 'FROZEN'>('CREDENTIALS');
+  // NEW: Added 'REDIRECTING' to the step states
+  const [step, setStep] = useState<'CREDENTIALS' | 'WORKSPACE_SELECT' | 'FROZEN' | 'REDIRECTING' | 'SECURITY_BLOCK'>('CREDENTIALS');
+  const [securityMessage, setSecurityMessage] = useState('');
   const [availableTenants, setAvailableTenants] = useState<TenantOption[]>([]);
   const [tempToken, setTempToken] = useState<string | null>(null);
   const [frozenMessage, setFrozenMessage] = useState('');
@@ -26,19 +28,39 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(location.state?.message || '');
 
+  const [searchParams] = useSearchParams();
+  const redirectUri = searchParams.get('redirectUri');
+  const targetTenantId = searchParams.get('targetTenantId');
+
+  // Safely extract the target hostname for the UI
+  const targetHost = redirectUri ? (() => {
+    try { return new URL(redirectUri).hostname; } catch { return 'Target Application'; }
+  })() : '';
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
+
+  const executeRedirect = (url: string) => {
+    setStep('REDIRECTING');
+    // Add a polished 1.5s delay so the user can read the success message
+    setTimeout(() => {
+      window.location.href = url;
+    }, 1500);
+  };
 
   const handleCredentialSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setIsLoading(true);
     try {
-      const response = await AuthAPI.login(formData.email, formData.password);
+      const response = await AuthAPI.login(formData.email, formData.password, redirectUri || undefined, targetTenantId || undefined);
       
       if (response.requiresTenantSelection) {
         setAvailableTenants(response.tenants);
         setTempToken(response.tempToken);
         setStep('WORKSPACE_SELECT');
+      } else if (response.redirectUrl) {
+        // TRIGGER POLISHED INTERSTITIAL UX
+        executeRedirect(response.redirectUrl);
       } else {
         login(response.accessToken, response.refreshToken, response.user);
         navigate(location.state?.from?.pathname || '/', { replace: true });
@@ -47,6 +69,9 @@ export default function Login() {
       if (err.response?.data?.error === 'WORKSPACE_FROZEN') {
         setFrozenMessage(err.response?.data?.message || 'Your workspace access has been suspended.');
         setStep('FROZEN');
+      } else if (err.response?.data?.error === 'OAUTH_SECURITY_VIOLATION') {
+        setSecurityMessage(err.response?.data?.message || 'A security violation was detected.');
+        setStep('SECURITY_BLOCK');
       } else {
         setError(err.response?.data?.error || 'Invalid credentials');
       }
@@ -60,9 +85,14 @@ export default function Login() {
     setError('');
     setIsLoading(true);
     try {
-      const response = await AuthAPI.selectWorkspace(tempToken, tenantId);
-      login(response.accessToken, response.refreshToken, response.user);
-      navigate(location.state?.from?.pathname || '/', { replace: true });
+      const response = await AuthAPI.selectWorkspace(tempToken, tenantId, undefined, redirectUri || undefined);
+      if (response.redirectUrl) {
+        // TRIGGER POLISHED INTERSTITIAL UX
+        executeRedirect(response.redirectUrl);
+      } else {
+        login(response.accessToken, response.refreshToken, response.user);
+        navigate(location.state?.from?.pathname || '/', { replace: true });
+      }
     } catch (err: any) {
       if (err.response?.data?.error === 'WORKSPACE_FROZEN') {
         setFrozenMessage(err.response?.data?.message || 'Your workspace access has been suspended.');
@@ -84,11 +114,13 @@ export default function Login() {
               {step === 'CREDENTIALS' && 'Welcome Back'}
               {step === 'WORKSPACE_SELECT' && 'Select Workspace'}
               {step === 'FROZEN' && 'Access Suspended'}
+              {step === 'REDIRECTING' && 'Authentication Successful'}
             </h2>
             <p className="text-sm text-slate-500 mt-1.5 font-medium">
               {step === 'CREDENTIALS' && 'Authenticate to access your secure workspace.'}
               {step === 'WORKSPACE_SELECT' && `Found ${availableTenants.length} environments linked to this identity.`}
               {step === 'FROZEN' && 'Your organization\'s network access has been revoked.'}
+              {step === 'REDIRECTING' && 'Establishing secure connection...'}
             </p>
         </div>
 
@@ -101,6 +133,7 @@ export default function Login() {
         <div className="inner-depth p-6 sm:p-8 relative overflow-hidden">
           
           {step === 'CREDENTIALS' && (
+             // ... existing CREDENTIALS step rendering ...
             <div className="animate-in fade-in slide-in-from-left-4 duration-300">
               <form onSubmit={handleCredentialSubmit} className="space-y-6">
                 <InputField label="Corporate Email" type="email" name="email" placeholder="name@company.com" value={formData.email} onChange={handleChange} required icon={<Mail />} />
@@ -119,7 +152,6 @@ export default function Login() {
                 </button>
               </form>
 
-              {/* UPDATED: Inline Provisioning Layout */}
               <div className="mt-8 pt-6 border-t border-slate-300/50 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <p className="text-sm text-slate-500 font-medium text-center sm:text-left">
                   New to the platform?
@@ -136,6 +168,7 @@ export default function Login() {
           )}
 
           {step === 'WORKSPACE_SELECT' && (
+            // ... existing WORKSPACE_SELECT step rendering ...
             <div className="animate-in fade-in slide-in-from-right-4 duration-300 space-y-4 max-h-[400px] overflow-y-auto neumorphic-scrollbar px-1">
               {availableTenants.map((tenant) => (
                 <button
@@ -214,6 +247,69 @@ export default function Login() {
                 <ArrowLeft className="w-4 h-4 mr-2" />
                 <span>Return to Login</span>
               </button>
+            </div>
+          )}
+
+          {step === 'SECURITY_BLOCK' && (
+            <div className="animate-in zoom-in-95 duration-300 text-center py-6">
+              <div className="absolute top-0 left-0 w-full h-1 bg-red-600"></div>
+              
+              <div className="flex justify-center mb-6">
+                <div className="relative">
+                  <div className="absolute inset-0 rounded-full animate-ping opacity-20 bg-red-600"></div>
+                  <div className="bg-slate-900 p-4 rounded-full border border-red-500/30 shadow-2xl relative z-10">
+                    <ShieldAlert className="w-10 h-10 text-red-500" />
+                  </div>
+                </div>
+              </div>
+
+              <h3 className="text-xl font-bold text-slate-800 mb-3 tracking-tight">Security Action Taken</h3>
+              
+              <div className="bg-white border border-red-200 shadow-sm p-5 rounded-2xl mb-6 text-left">
+                <div className="flex items-start">
+                  <AlertTriangle className="w-5 h-5 text-red-600 mr-3 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm text-slate-800 font-bold mb-1">
+                      Untrusted Redirect Blocked
+                    </p>
+                    <p className="text-sm text-slate-600 font-medium leading-relaxed">
+                      {securityMessage} This often happens if you clicked a tampered or malicious link. 
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <button 
+                onClick={() => {
+                  // Purge the dangerous URL parameters and reload safely
+                  window.location.href = window.location.pathname;
+                }}
+                className="w-full flex items-center justify-center space-x-2 py-4 text-white bg-slate-800 hover:bg-slate-900 shadow-md font-bold rounded-2xl text-xs tracking-widest uppercase transition-all"
+              >
+                <ShieldCheck className="w-4 h-4 mr-2 text-green-400" />
+                <span>Return to Safe Login</span>
+              </button>
+            </div>
+          )}
+
+          {/* NEW: POLISHED REDIRECTING UX */}
+          {step === 'REDIRECTING' && (
+            <div className="animate-in fade-in zoom-in-95 duration-500 text-center py-10">
+              <div className="flex justify-center mb-6">
+                <div className="relative">
+                  <div className="absolute inset-0 rounded-full animate-ping opacity-20 bg-gamboge-500"></div>
+                  <div className="bg-lightgray p-4 rounded-full border border-gamboge-200 shadow-sm relative z-10">
+                    <CheckCircle2 className="w-10 h-10 text-gamboge-600" />
+                  </div>
+                </div>
+              </div>
+              
+              <h3 className="text-xl font-bold text-slate-800 mb-3 tracking-tight">Credentials Verified</h3>
+              
+              <div className="flex items-center justify-center space-x-3 text-slate-500 font-medium bg-slate-50/50 border border-slate-200 p-4 rounded-2xl mx-auto max-w-[80%]">
+                <Loader2 className="w-5 h-5 text-gamboge-500 animate-spin" />
+                <span>Redirecting back to <strong className="text-slate-700 font-bold">{targetHost}</strong>...</span>
+              </div>
             </div>
           )}
 

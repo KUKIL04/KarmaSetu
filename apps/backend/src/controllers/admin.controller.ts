@@ -4,7 +4,6 @@ import { CryptoService } from '../services/crypto.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { redisClient } from '../db/redis.js';
 import { EmailService } from '../services/email.service.js';
-import { pool } from '../db/index.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -20,28 +19,21 @@ export class AdminController {
       if (!email) return res.status(400).json({ error: 'Recipient email is required' });
 
       // 1. SMART CHECK: Does this human already exist in the global matrix?
-      const existingUser = await pool.query('SELECT id, first_name FROM users WHERE email = $1', [email]);
-
-      if (existingUser.rows.length > 0) {
-        const userId = existingUser.rows[0].id;
+      const existingUser = await QueryService.getGlobalUserByEmail(email);
+      if (existingUser) {
+        const userId = existingUser.id;
 
         // Check if they are already in THIS specific workspace
-        const membershipCheck = await pool.query(
-          'SELECT status FROM workspace_memberships WHERE user_id = $1 AND tenant_id = $2',
-          [userId, tenantId]
-        );
+        const membershipCheck = await QueryService.getWorkspaceMembership(userId, tenantId);
 
-        if (membershipCheck.rows.length > 0) {
+        if (membershipCheck) {
           return res.status(400).json({ 
-            error: `User is already associated with this workspace (Status: ${membershipCheck.rows[0].status}).` 
+            error: `User is already associated with this workspace (Status: ${membershipCheck.status}).` 
           });
         }
 
         // Instantly map them to this workspace as PENDING (Waiting Room)
-        await pool.query(`
-          INSERT INTO workspace_memberships (user_id, tenant_id, status)
-          VALUES ($1, $2, 'PENDING')
-        `, [userId, tenantId]);
+        await QueryService.addWorkspaceMembership(userId, tenantId, 'PENDING');
 
         // Fetch tenant branding for the email
         const tenantRecord = await QueryService.getTenantSettings(tenantId);
@@ -81,6 +73,51 @@ export class AdminController {
         inviteLink: mockInviteLink,
         message: 'Invitation link generated and dispatched.'
       });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Fetch all pending outbound invitations
+  static async getPendingInvitations(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // Ensure this matches the method name you added to QueryService
+      const invitations = await QueryService.getPendingInvitationsByTenant(tenantId);
+      return res.json(invitations);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Revoke an outbound invitation manually
+  static async revokeInvitation(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const inviteId = req.params.inviteId as string;
+
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+
+      // Using the scoped delete ensures an admin can only kill invites from their own workspace
+      const deleted = await QueryService.deleteInvitation(inviteId, tenantId);
+      
+      if (!deleted) {
+        return res.status(404).json({ error: 'Invitation not found or already processed' });
+      }
+
+      // Optional: Log the revocation for audit purposes
+      await QueryService.logEvent(
+        tenantId,
+        req.user?.userId || null,
+        'INVITATION_REVOKED',
+        req.ip || '127.0.0.1',
+        req.headers['user-agent'] || 'unknown',
+        { targetInviteId: inviteId }
+      );
+
+      return res.json({ success: true, message: 'Invitation link permanently revoked.' });
     } catch (err) {
       next(err);
     }
@@ -446,8 +483,7 @@ export class AdminController {
       await QueryService.updateUserPassword(userRecord.email, randomScramble);
 
       // 3. Nuke all database sessions for this user
-      await pool.query('UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1', [userId]);
-
+      await QueryService.revokeAllUserTokensInWorkspace(userId, tenantId);
       // 4. Blacklist the user in Redis to instantly kill live Access Tokens
       await redisClient.setEx(`bl:user:${userId}`, 900, 'revoked');
 

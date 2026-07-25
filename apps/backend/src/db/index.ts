@@ -18,7 +18,7 @@ export const pool = new Pool({
 });
 
 // Deep Telemetry Configuration
-const SLOW_QUERY_THRESHOLD_MS = 2; // Threshold for flagging slow database queries (in milliseconds)
+const SLOW_QUERY_THRESHOLD_MS = 5; // Threshold for flagging slow database queries (in milliseconds)
 const MAX_BUFFER_SIZE = 49; // latest 50 queries in memory (0-indexed)
 
 // Preserve the original query execution method

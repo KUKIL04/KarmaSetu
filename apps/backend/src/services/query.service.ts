@@ -32,7 +32,7 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // FIXED: Joined workspace_memberships to get status and tenant mapping
+  // Joined workspace_memberships to get status and tenant mapping
   static async getTenantsByEmail(email: string) {
     const query = `
       SELECT u.id as user_id, u.password_hash, wm.status, wm.is_tenant_admin, u.first_name, u.last_name, u.email,
@@ -80,7 +80,7 @@ export class QueryService {
   }
 
   // --- Users ---
-  // FIXED: Converted to a Transaction to insert into both users AND workspace_memberships
+  // Converted to a Transaction to insert into both users AND workspace_memberships
   static async createUser(userData: {
     tenantId: string;
     email: string;
@@ -149,7 +149,7 @@ export class QueryService {
     }
   }
 
-  // FIXED: Joined workspace_memberships to filter by tenant and get status
+  // Joined workspace_memberships to filter by tenant and get status
   static async getUsersByTenant(tenantId: string) {
     const query = `
       SELECT u.id, u.email, u.first_name, u.last_name, wm.status, wm.is_tenant_admin, wm.joined_at as created_at
@@ -162,7 +162,7 @@ export class QueryService {
     return res.rows;
   }
 
-  // FIXED: Joined workspace_memberships to verify tenant connection
+  // Joined workspace_memberships to verify tenant connection
   static async getUserByEmailAndTenant(email: string, tenantId: string) {
     const query = `
       SELECT u.*, wm.status, wm.is_tenant_admin, wm.tenant_id 
@@ -174,7 +174,7 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // FIXED: Joined workspace_memberships to verify tenant connection
+  // Joined workspace_memberships to verify tenant connection
   static async getUserByIdAndTenant(userId: string, tenantId: string) {
     const query = `
       SELECT u.id, wm.tenant_id, u.email, u.first_name, u.last_name, wm.status, wm.is_tenant_admin 
@@ -186,7 +186,7 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // FIXED: Updated target table to workspace_memberships
+  // Updated target table to workspace_memberships
   static async updateUserStatus(userId: string, tenantId: string, status: 'PENDING' | 'ACTIVE' | 'SUSPENDED') {
     const query = `
       UPDATE workspace_memberships 
@@ -220,16 +220,29 @@ export class QueryService {
   }
 
   static async cleanupExpiredTokens() {
-    const query = `
+    // 1. Clean up dead refresh tokens
+    const tokenQuery = `
       DELETE FROM refresh_tokens 
       WHERE is_revoked = TRUE OR expires_at < CURRENT_TIMESTAMP;
     `;
-    const res = await pool.query(query);
-    return res.rowCount; // Returns the number of rows deleted
-  }
+    
+    // 2. Clean up dead invitations (Expired naturally, or already accepted)
+    const inviteQuery = `
+      DELETE FROM invitations 
+      WHERE status IN ('EXPIRED', 'ACCEPTED') OR expires_at < CURRENT_TIMESTAMP;
+    `;
+    
+    const tokenRes = await pool.query(tokenQuery);
+    const inviteRes = await pool.query(inviteQuery);
+    
+    return {
+      tokensDeleted: tokenRes.rowCount,
+      invitesDeleted: inviteRes.rowCount
+    };
+  }    
 
   // --- Invitations ---
-  static async createInvitation(tenantId: string, email: string, tokenHash: string, invitedBy: string, expiresAt: Date) {
+  static async createInvitation(tenantId: string, email: string, tokenHash: string, invitedBy: string | null, expiresAt: Date) {
     const query = `
       INSERT INTO invitations (tenant_id, email, token_hash, invited_by, expires_at)
       VALUES ($1, $2, $3, $4, $5)
@@ -248,8 +261,65 @@ export class QueryService {
     return res.rows[0];
   }
 
+  static async getPendingInvitationsByTenant(tenantId: string) {
+    const query = `
+      SELECT id, email, expires_at, created_at 
+      FROM invitations 
+      WHERE tenant_id = $1 AND status = 'PENDING' AND expires_at > CURRENT_TIMESTAMP
+      ORDER BY created_at DESC;
+    `;
+    const res = await pool.query(query, [tenantId]);
+    return res.rows;
+  }
+
   static async updateInvitationStatus(id: string, status: 'ACCEPTED' | 'EXPIRED') {
     await pool.query('UPDATE invitations SET status = $2 WHERE id = $1', [id, status]);
+  }
+
+  static async deleteInvitation(inviteId: string, tenantId: string) {
+    const query = `
+      DELETE FROM invitations 
+      WHERE id = $1 AND tenant_id = $2 
+      RETURNING id;
+    `;
+    const res = await pool.query(query, [inviteId, tenantId]);
+    return res.rows[0];
+  }
+
+  // Check if a human exists in the global matrix (without tenant context)
+  static async getGlobalUserByEmail(email: string) {
+    const res = await pool.query('SELECT id, first_name FROM users WHERE email = $1', [email]);
+    return res.rows[0];
+  }
+
+  // Check a user's specific membership status in a workspace
+  static async getWorkspaceMembership(userId: string, tenantId: string) {
+    const res = await pool.query(
+      'SELECT status FROM workspace_memberships WHERE user_id = $1 AND tenant_id = $2',
+      [userId, tenantId]
+    );
+    return res.rows[0];
+  }
+
+  // Add a user to a workspace
+  static async addWorkspaceMembership(userId: string, tenantId: string, status: 'PENDING' | 'ACTIVE' | 'SUSPENDED') {
+    const query = `
+      INSERT INTO workspace_memberships (user_id, tenant_id, status)
+      VALUES ($1, $2, $3)
+      RETURNING *;
+    `;
+    const res = await pool.query(query, [userId, tenantId, status]);
+    return res.rows[0];
+  }
+
+  // Bulk revoke all live refresh tokens for a user in a specific workspace
+  static async revokeAllUserTokensInWorkspace(userId: string, tenantId: string) {
+    const query = `
+      UPDATE refresh_tokens 
+      SET is_revoked = TRUE 
+      WHERE user_id = $1 AND tenant_id = $2;
+    `;
+    await pool.query(query, [userId, tenantId]);
   }
 
   // --- Modules & Assigning Access ---
@@ -278,7 +348,7 @@ export class QueryService {
     await pool.query(query, [userId, moduleId, assignedBy, accessLevel]);
   }
 
-  // FIXED: Checked status via workspace_memberships instead of users table
+  // Checked status via workspace_memberships instead of users table
   static async getUserAccessibleModules(userId: string, tenantId: string) {
     const query = `
       SELECT m.id, m.name, m.description 
@@ -367,7 +437,7 @@ export class QueryService {
     await pool.query(query, [userId, roleId, assignedBy]);
   }
 
-  // FIXED: Joined workspace_memberships to verify tenant filtering
+  // Joined workspace_memberships to verify tenant filtering
   static async getRoleUsers(tenantId: string, roleId: string) {
     const res = await pool.query(
       `SELECT u.id, u.email, u.first_name, u.last_name, wm.status 
@@ -386,7 +456,7 @@ export class QueryService {
     await pool.query(query, [userId, roleId]);
   }
   
-  // FIXED: Joined workspace_memberships to verify tenant filtering
+  // Joined workspace_memberships to verify tenant filtering
   static async getModuleUsers(tenantId: string, moduleId: string) {
     const res = await pool.query(
       `SELECT u.id, u.email, u.first_name, u.last_name, wm.status, um.assigned_at, um.access_level
@@ -400,7 +470,7 @@ export class QueryService {
     return res.rows;
   }
 
-  // FIXED: Subquery targets workspace_memberships instead of users table
+  // Subquery targets workspace_memberships instead of users table
   static async revokeModuleAccess(tenantId: string, userId: string, moduleId: string) {
     const res = await pool.query(
       `DELETE FROM user_modules 
@@ -459,5 +529,34 @@ export class QueryService {
       [data.name, data.customDomain || null, data.logoUrl || null, data.themeColor || '#C7923E', tenantId]
     );
     return res.rows[0];
+  }
+
+  // --- FAT TOKEN CONTEXT AGGREGATOR ---
+  static async getUserAccessContext(userId: string, tenantId: string) {
+    // 1. Fetch Assigned Roles
+    const rolesRes = await pool.query(
+      `SELECT r.name 
+       FROM roles r
+       JOIN user_roles ur ON r.id = ur.role_id
+       WHERE ur.user_id = $1 AND r.tenant_id = $2`,
+      [userId, tenantId]
+    );
+    
+    // 2. Fetch Assigned Modules with Access Levels
+    const modulesRes = await pool.query(
+      `SELECT m.name, um.access_level 
+       FROM modules m
+       JOIN user_modules um ON m.id = um.module_id
+       WHERE um.user_id = $1 AND m.tenant_id = $2`,
+      [userId, tenantId]
+    );
+
+    return {
+      roles: rolesRes.rows.map(row => row.name),
+      modules: modulesRes.rows.map(row => ({ 
+        name: row.name, 
+        accessLevel: row.access_level 
+      }))
+    };
   }
 }

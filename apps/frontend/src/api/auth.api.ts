@@ -2,17 +2,18 @@ import { publicClient, apiClient } from './client';
 
 export const AuthAPI = {
   // Step 1: Initial authentication
-  login: async (email: string, password: string) => {
-    const response = await publicClient.post('/auth/login', { email, password });
+  login: async (email: string, password: string, redirectUri?: string, targetTenantId?: string) => {
+    const response = await publicClient.post('/auth/login', { email, password, redirectUri, targetTenantId });
     return response.data; // Returns { accessToken, ... } OR { requiresTenantSelection: true, tempToken, tenants }
   },
 
   // Step 2: Workspace resolution (if user belongs to multiple)
-  selectWorkspace: async (tempToken: string, tenantId: string, oldRefreshToken?: string) => {
+  selectWorkspace: async (tempToken: string, tenantId: string, oldRefreshToken?: string, redirectUri?: string) => {
     const response = await publicClient.post('/auth/select-workspace', { 
       tempToken, 
       tenantId, 
-      oldRefreshToken 
+      oldRefreshToken,
+      redirectUri 
     });
     return response.data;
   },
@@ -53,6 +54,11 @@ export const AuthAPI = {
   verifyInvite: async (token: string) => {
     const response = await publicClient.get(`/auth/invite/${token}`);
     return response.data; // Returns { email }
+  },
+  // Fetch public branding for dynamic login screens
+  getTenantBranding: async (tenantId: string) => {
+    const response = await publicClient.get(`/auth/tenant/${tenantId}/branding`);
+    return response.data;
   },
 
   logout: async (refreshToken: string) => {

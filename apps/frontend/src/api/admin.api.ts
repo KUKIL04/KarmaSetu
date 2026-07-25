@@ -7,6 +7,18 @@ export const AdminAPI = {
     return response.data; // Returns { success, inviteLink, expiresAt }
   },
 
+  // Fetch active, unused invitation links
+  getPendingInvitations: async () => {
+    const response = await apiClient.get('/admin/invitations');
+    return response.data;
+  },
+
+  // Manually revoke an active invitation link
+  revokeInvitation: async (inviteId: string) => {
+    const response = await apiClient.delete(`/admin/invitations/${inviteId}`);
+    return response.data;
+  },
+
   // Register a new module/app for the tenant workspace
   registerModule: async (name: string, description: string) => {
     const response = await apiClient.post('/admin/modules', { name, description });
@@ -133,6 +145,22 @@ export const AdminAPI = {
 
   revokeRoleAccess: async (userId: string, roleId: string) => {
     const response = await apiClient.delete(`/admin/users/${userId}/roles/${roleId}`);
+    return response.data;
+  },
+
+  // -- Developer & API Integrations --
+  getApiKeys: async () => {
+    const response = await apiClient.get('/admin/api-keys');
+    return response.data;
+  },
+
+  createApiKey: async (name: string) => {
+    const response = await apiClient.post('/admin/api-keys', { name });
+    return response.data; // Returns { success, message, rawApiKey, keyData }
+  },
+
+  revokeApiKey: async (id: string) => {
+    const response = await apiClient.delete(`/admin/api-keys/${id}`);
     return response.data;
   },
 };

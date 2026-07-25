@@ -1,27 +1,72 @@
 import argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { Telemetry } from '../utils/telemetry.util.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secret-production-key-change-me';
 const ACCESS_TOKEN_EXPIRY = '15m';
 const REFRESH_TOKEN_EXPIRY = '7d';
 const TEMP_TOKEN_EXPIRY = '5m';
+const KEY_ID = 'authentry-key-v1';
+
+// --- RS256 ASYMMETRIC KEY MANAGEMENT ---
+const keysDir = path.join(process.cwd(), 'keys');
+const privateKeyPath = path.join(keysDir, 'private.pem');
+const publicKeyPath = path.join(keysDir, 'public.pem');
+
+let PRIVATE_KEY: string;
+let PUBLIC_KEY: string;
+
+// Initialize or Load Keys on Startup
+if (fs.existsSync(privateKeyPath) && fs.existsSync(publicKeyPath)) {
+  PRIVATE_KEY = fs.readFileSync(privateKeyPath, 'utf8');
+  PUBLIC_KEY = fs.readFileSync(publicKeyPath, 'utf8');
+} else {
+  console.log('⚠️ No RSA keys found. Generating new RS256 Key Pair for AuthEntry...');
+  if (!fs.existsSync(keysDir)) fs.mkdirSync(keysDir, { recursive: true });
+  
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+  });
+  
+  PRIVATE_KEY = privateKey;
+  PUBLIC_KEY = publicKey;
+  
+  fs.writeFileSync(privateKeyPath, PRIVATE_KEY);
+  fs.writeFileSync(publicKeyPath, PUBLIC_KEY);
+  console.log('✅ RS256 Key Pair generated and secured.');
+}
+
+// --- ENTERPRISE JWT PAYLOAD INTERFACE ---
+export interface AccessTokenPayload {
+  userId: string;
+  tenantId: string;
+  isAdmin: boolean;
+  // Extended Claims for the SDK / Headless Flow
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  status?: string;
+  roles?: string[];
+  modules?: Array<{ name: string; accessLevel: string }>;
+}
 
 export class CryptoService {
-  // Hash passwords securely using Argon2id parameters
+  // --- PASSWORD HASHING (Argon2id) ---
   static async hashPassword(password: string): Promise<string> {
     return Telemetry.track('crypto', 'hash_password', async() => {
       return await argon2.hash(password, {
         type: argon2.argon2id,
-        memoryCost: 65536, // 64MB
+        memoryCost: 65536,
         timeCost: 3,
         parallelism: 4,
       });
     });  
   }
 
-  // Verify a raw password against an Argon2id hash
   static async verifyPassword(password: string, hash: string): Promise<boolean> {
     return Telemetry.track('crypto', 'verify_password', async () => {
       try {
@@ -32,7 +77,7 @@ export class CryptoService {
     });  
   }
 
-  // Generate a cryptographically secure random token (for invites/refresh tokens)
+  // --- TOKEN GENERATION ---
   static generateRandomToken(): string {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     let token = '';
@@ -42,38 +87,75 @@ export class CryptoService {
     return token;
   }
 
-  // Generate SHA-256 hash to store tokens safely (no plaintext in DB)
   static hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
-  // Generate JWT Access Token
-  static generateAccessToken(payload: { userId: string; tenantId: string; isAdmin: boolean }): string {
-    return jwt.sign(payload, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY });
+  // --- JWT OPERATIONS (RS256) ---
+  static generateAccessToken(payload: AccessTokenPayload): string {
+    return jwt.sign(payload, PRIVATE_KEY, { 
+      algorithm: 'RS256', 
+      expiresIn: ACCESS_TOKEN_EXPIRY,
+      keyid: KEY_ID // Tags the token so clients know which public key to use
+    });
   }
 
-  // Verify JWT Access Token
   static verifyAccessToken(token: string): any {
     try {
-      return jwt.verify(token, JWT_SECRET);
+      return jwt.verify(token, PUBLIC_KEY, { algorithms: ['RS256'] });
     } catch {
       return null;
     }
   }
 
-  // --- PRE-AUTH TOKEN METHODS ---
-
-  // Generate a short-lived token specifically for workspace selection
   static generateTempToken(payload: { userId: string }): string {
-    return jwt.sign(payload, JWT_SECRET, { expiresIn: TEMP_TOKEN_EXPIRY });
+    return jwt.sign(payload, PRIVATE_KEY, { 
+      algorithm: 'RS256', 
+      expiresIn: TEMP_TOKEN_EXPIRY,
+      keyid: KEY_ID 
+    });
   }
 
-  // Verify the temporary token before finalizing login
   static verifyTempToken(token: string): any {
     try {
-      return jwt.verify(token, JWT_SECRET);
+      return jwt.verify(token, PUBLIC_KEY, { algorithms: ['RS256'] });
     } catch {
       return null;
     }
+  }
+
+  // --- API KEY GENERATION ---
+  static generateApiKey(): { rawKey: string, keyPrefix: string, keyHash: string } {
+    // Generate 32 bytes of cryptographically secure randomness
+    const randomHex = crypto.randomBytes(32).toString('hex');
+    const rawKey = `ae_live_${randomHex}`;
+    
+    // Extract a prefix so the tenant can identify the key in their UI
+    const keyPrefix = rawKey.substring(0, 16); 
+    
+    // Hash the full key
+    const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
+    
+    return { rawKey, keyPrefix, keyHash };
+  }
+
+  // --- JWKS PUBLIC KEY EXPORT ---
+  static getJWKS() {
+    // Convert the PEM Public Key into a standard JWK format
+    const publicKeyObj = crypto.createPublicKey(PUBLIC_KEY);
+    const jwk = publicKeyObj.export({ format: 'jwk' });
+    
+    return {
+      keys: [
+        {
+          kty: jwk.kty,
+          n: jwk.n,
+          e: jwk.e,
+          alg: 'RS256',
+          use: 'sig',
+          kid: KEY_ID
+        }
+      ]
+    };
   }
 }
