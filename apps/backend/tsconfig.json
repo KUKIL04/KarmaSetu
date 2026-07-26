@@ -11,7 +11,10 @@
     "rootDir": "./src",
     "removeComments": true,
     "sourceMap": true,
-    "declaration": true
+    "declaration": true,
+    "declarationMap": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./dist/.tsbuildinfo"
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "**/*.spec.ts", "**/__tests__/*"]

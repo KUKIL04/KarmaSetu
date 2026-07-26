@@ -3,6 +3,7 @@ import { ApiKeyRequest } from '../middlewares/api-key.js';
 import { QueryService } from '../services/query.service.js';
 import { CryptoService } from '../services/crypto.service.js';
 import { EmailService } from '../services/email.service.js';
+import { EventDispatcherService } from '../services/event-dispatcher.service.js';
 import { redisClient } from '../db/redis.js';
 
 export class S2SController {
@@ -91,7 +92,7 @@ export class S2SController {
       }
 
       await QueryService.revokeAllUserTokensInWorkspace(userId, tenantId);      
-      await redisClient.setEx(`bl:user:${userId}`, 900, 'revoked');
+      await redisClient.setEx(`bl:tenant:${tenantId}:${userId}`, 900, 'revoked');
 
       await QueryService.logEvent(tenantId, null, 'API_USER_SUSPENDED', req.ip || '0.0.0.0', 'AuthEntry Node SDK', { targetUserId: userId });
 
@@ -113,6 +114,74 @@ export class S2SController {
       const logs = await QueryService.getAuditLogs(tenantId, limit); 
 
       return res.json({ success: true, logs });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // 4. Webhook Registration via Server-to-Server API
+  static async registerWebhook(req: ApiKeyRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const { url, events } = req.body;
+
+      if (!tenantId || !url) {
+        return res.status(400).json({ error: 'Tenant context and URL are required.' });
+      }
+
+      // Generate a secure, unique HMAC signing secret for this endpoint
+      const signingSecret = CryptoService.generateWebhookSecret();
+
+      const endpoint = await QueryService.createWebhookEndpoint(tenantId, url, signingSecret, events);
+
+      await QueryService.logEvent(tenantId, null, 'API_WEBHOOK_REGISTERED', req.ip || '0.0.0.0', 'AuthEntry Node SDK', { url });
+
+      return res.status(201).json({
+        success: true,
+        endpointId: endpoint.id,
+        signingSecret: endpoint.signing_secret, // The SDK stores this securely on the client's backend
+        message: 'Webhook endpoint registered successfully.'
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // 5. Emergency SGC Sync via Server-to-Server API
+  static async syncUser(req: ApiKeyRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const userId = req.params.userId as string;
+
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // 1. Fetch the absolute latest state from the database
+      const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
+      if (!userRecord) {
+        return res.status(404).json({ error: 'User not found in this workspace.' });
+      }
+
+      const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
+
+      // 2. Construct the SCIM-compliant Sync Payload
+      const syncPayload = {
+        userId: userRecord.id,
+        email: userRecord.email,
+        status: userRecord.status, // ACTIVE, SUSPENDED, PENDING
+        roles: accessContext.roles,
+        modules: accessContext.modules,
+        isAdmin: userRecord.is_tenant_admin
+      };
+
+      // 3. Dispatch directly to the webhook queue, bypassing regular event triggers
+      await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload);
+
+      await QueryService.logEvent(tenantId, null, 'API_SGC_SYNC_TRIGGERED', req.ip || '0.0.0.0', 'AuthEntry Node SDK', { targetUserId: userId });
+
+      return res.json({ 
+        success: true, 
+        message: 'State Generation & Consolidation (SGC) dispatched to registered webhooks.' 
+      });
     } catch (err) {
       next(err);
     }

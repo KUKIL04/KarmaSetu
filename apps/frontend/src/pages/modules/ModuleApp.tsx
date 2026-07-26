@@ -1,53 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
-import { UserAPI } from '../../api/user.api';
 import { AuthAPI } from '../../api/auth.api';
-import { LayoutGrid, LogOut, User, Component, ShieldCheck, RefreshCw, ArrowRightLeft, Building2, X, ArrowRight, Ban } from 'lucide-react';
+import { LogOut, User, ShieldCheck, RefreshCw, ArrowRightLeft, Building2, X, ArrowRight, Ban, Rocket, ExternalLink, AlertCircle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 
 export default function ModuleApp() {
   const { user, login, logout, tenantSettings } = useAuth();
   const navigate = useNavigate();
-  const [modules, setModules] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
 
   // --- Switch Workspace State ---
   const [isSwitchModalOpen, setIsSwitchModalOpen] = useState(false);
   const [availableWorkspaces, setAvailableWorkspaces] = useState<any[]>([]);
   const [switchTempToken, setSwitchTempToken] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
-  
   const [hasMultipleWorkspaces, setHasMultipleWorkspaces] = useState(false);
 
   useEffect(() => {
-    // If the user is suspended, don't even bother fetching modules
-    if (user?.status === 'SUSPENDED') {
-      setIsLoading(false);
-      return;
+    // Only pre-fetch workspaces if the user is active
+    if (user?.status !== 'SUSPENDED') {
+      AuthAPI.getAvailableWorkspaces().then(res => {
+        if (res.tenants && res.tenants.length > 0) {
+          setHasMultipleWorkspaces(true);
+          setAvailableWorkspaces(res.tenants);
+          setSwitchTempToken(res.tempToken);
+        }
+      }).catch(() => console.error("Failed to pre-fetch workspaces"));
     }
-
-    const fetchMyModules = async () => {
-      try {
-        const data = await UserAPI.getMyModules();
-        setModules(Array.isArray(data) ? data : []);
-      } catch (error) {
-        console.error("Failed to fetch assigned modules", error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchMyModules();
   }, [user?.status]);
-
-  useEffect(() => {
-    AuthAPI.getAvailableWorkspaces().then(res => {
-      if (res.tenants && res.tenants.length > 0) {
-        setHasMultipleWorkspaces(true);
-        setAvailableWorkspaces(res.tenants);
-        setSwitchTempToken(res.tempToken);
-      }
-    }).catch(() => console.error("Failed to pre-fetch workspaces"));
-  }, []);
 
   const handleWorkspaceSelect = async (tenantId: string) => {
     if (!switchTempToken) return;
@@ -55,13 +34,25 @@ export default function ModuleApp() {
     try {
       const oldRefreshToken = localStorage.getItem('refreshToken') || undefined;
       const response = await AuthAPI.selectWorkspace(switchTempToken, tenantId, oldRefreshToken);
-      
+        
       login(response.accessToken, response.refreshToken, response.user);
       setIsSwitchModalOpen(false);
       window.location.reload(); 
     } catch (error) {
       console.error("Failed to switch workspace", error);
       setIsSwitching(false);
+    }
+  };
+
+  /// The static launchUrl logic with the dynamic secure code generator
+  const handleLaunchApp = async () => {
+    try {
+      const response = await AuthAPI.requestLaunchCode();
+      if (response.redirectUrl) {
+        window.location.href = response.redirectUrl; // Instant single-click enterprise landing!
+      }
+    } catch (error) {
+      console.error("Failed to generate secure launch token", error);
     }
   };
 
@@ -130,60 +121,69 @@ export default function ModuleApp() {
       <main className="max-w-7xl mx-auto">
         {user?.status === 'SUSPENDED' ? (
           /* SUSPENSION LOCKOUT SCREEN */
-          <div className="embossed-card p-10 text-center max-w-2xl mx-auto mt-16 bg-white/80 backdrop-blur-sm border border-red-100">
+          <div className="embossed-card p-10 text-center max-w-2xl mx-auto mt-16 bg-white/80 backdrop-blur-sm border border-red-100 animate-in zoom-in-95 duration-300">
             <div className="inner-depth w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-6 bg-red-50/50">
                 <Ban className="w-10 h-10 text-red-500 drop-shadow-sm" />
             </div>
             <h2 className="text-2xl font-extrabold text-slate-800 mb-3 tracking-tight">Workspace Access Revoked</h2>
             <p className="text-slate-600 text-sm font-medium leading-relaxed mb-6 px-4">
-              Your access privileges for this workspace have been temporarily suspended. You cannot launch modules or access internal data at this time. 
+              Your access privileges for this workspace have been temporarily suspended. You cannot launch the application environment or access internal data at this time. 
             </p>
             <div className="inline-flex items-center text-xs font-bold text-slate-500 uppercase tracking-widest bg-lightgray px-6 py-3 rounded-xl shadow-inner border border-slate-200">
               Please contact your HR department for assistance.
             </div>
           </div>
         ) : (
-          /* NORMAL ACTIVE DASHBOARD */
-          <>
-            <div className="mb-10 pl-2">
-              <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">
+          /* ACTIVE HERO DASHBOARD */
+          <div className="flex flex-col items-center justify-center mt-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="text-center mb-10">
+              <h1 className="text-4xl sm:text-5xl font-extrabold text-slate-800 tracking-tight mb-4">
                 Welcome Back, {user?.firstName}
               </h1>
-              <p className="text-slate-500 mt-2 text-sm font-medium tracking-wide">
-                Your account is fully activated. Select an application module below to begin your session.
+              <p className="text-slate-500 text-base font-medium tracking-wide max-w-lg mx-auto">
+                Your identity is verified and your session is active. Launch your workspace environment to begin.
               </p>
             </div>
 
-            {isLoading ? (
-              <div className="text-gamboge-600 font-bold tracking-widest uppercase flex items-center pl-2">
-                 <RefreshCw className="w-5 h-5 animate-spin mr-2" /> Loading workspace modules...
-              </div>
-            ) : modules.length === 0 ? (
-              <div className="embossed-card p-10 text-center max-w-2xl mx-auto mt-16 bg-white/60 backdrop-blur-sm">
-                <div className="inner-depth w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
-                    <LayoutGrid className="w-10 h-10 text-slate-400" />
-                </div>
-                <h3 className="text-xl font-bold text-slate-700 mb-2">No Modules Assigned</h3>
-                <p className="text-slate-500 text-sm font-medium leading-relaxed">
-                  You currently do not have access to any workspace applications. Please contact your administrator to provision access for your role.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                {modules.map((mod) => (
-                  <div key={mod.id} className="embossed-card p-6 cursor-pointer group hover:-translate-y-1 transition-transform duration-300 bg-white/80 backdrop-blur-sm">
-                    <div className="w-14 h-14 inner-depth rounded-2xl flex items-center justify-center mb-6 group-hover:bg-lightgray transition-colors border border-slate-100">
-                      <Component className="w-7 h-7 text-gamboge-500 drop-shadow-sm" />
-                    </div>
-                    <h3 className="text-xl font-bold text-slate-800 mb-2 tracking-tight">{mod.name}</h3>
-                    <p className="text-sm text-slate-500 font-medium leading-relaxed">
-                      {mod.description || 'Access enterprise operations and foundational records for this module.'}
-                    </p>
+            {/* THE LAUNCH HERO CARD */}
+            <div className="w-full max-w-2xl embossed-card p-1 bg-white/60 backdrop-blur-md overflow-hidden relative group">
+              <div className="absolute inset-0 bg-gradient-to-br from-gamboge-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
+              
+              <div className="inner-depth rounded-[2rem] p-8 sm:p-12 relative bg-white flex flex-col sm:flex-row items-center justify-between gap-8 border border-slate-100/50">
+                
+                <div className="flex-1 text-center sm:text-left">
+                  <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 mx-auto sm:mx-0 bg-gamboge-50 border border-gamboge-100 text-gamboge-600 shadow-sm">
+                    <Rocket className="w-8 h-8" />
                   </div>
-                ))}
+                  
+                  <h2 className="text-2xl font-extrabold text-slate-800 mb-2 tracking-tight">
+                    {tenantSettings?.name || 'Workspace'} Portal
+                  </h2>
+                  
+                  {!tenantSettings?.customDomain && (
+                    <div className="flex items-center justify-center sm:justify-start text-amber-600 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
+                      <AlertCircle className="w-4 h-4 mr-1.5" /> Using Sandbox Fallback
+                    </div>
+                  )}
+
+                  <p className="text-slate-500 text-sm font-medium leading-relaxed mt-2 max-w-sm mx-auto sm:mx-0">
+                    Access your secure internal dashboards, module configurations, and enterprise operations.
+                  </p>
+                </div>
+
+                <div className="shrink-0 w-full sm:w-auto">
+                  <button 
+                    onClick={handleLaunchApp}
+                    className="shine-btn w-full sm:w-auto flex items-center justify-center py-4 px-8 text-white font-extrabold rounded-2xl text-sm tracking-widest uppercase shadow-lg shadow-gamboge-500/30 transition-all hover:scale-105"
+                  >
+                    <span>Launch App</span>
+                    <ExternalLink className="w-4 h-4 ml-3" />
+                  </button>
+                </div>
+
               </div>
-            )}
-          </>
+            </div>
+          </div>
         )}
       </main>
 
@@ -244,7 +244,7 @@ export default function ModuleApp() {
       )}
 
       {/* Platform Branding */}
-      <div className="mt-16 pb-8 text-center opacity-70">
+      <div className="mt-16 pb-8 text-center opacity-70 absolute bottom-0 w-full left-0">
         <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
           Powered by <br/>
           <span style={{ color: 'var(--theme-500)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">KARMASETU</span>

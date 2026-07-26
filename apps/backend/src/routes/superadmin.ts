@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { SuperAdminController } from '../controllers/superadmin.controller.js';
 import { requireAuth, requireSuperAdmin } from '../middlewares/auth.js';
 
-const router = Router();
+const router: Router = Router();
 
 // Apply BOTH middlewares to all routes in this file
 router.use(requireAuth);

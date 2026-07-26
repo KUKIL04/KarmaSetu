@@ -8,6 +8,8 @@ import { errorHandler } from './middlewares/error.js';
 import { edgeTelemetry } from './middlewares/telemetry.js';
 import { startCleanupWorker } from './workers/cleanup.worker.js';
 import { startTelemetryWorker } from './workers/telemetry.worker.js';
+import { startWebhookWorker } from './workers/webhook.worker.js';
+import { startCronWorker } from './workers/cron.worker.js';
 
 // Route Imports
 import otpRouter from './routes/otp.js';
@@ -52,9 +54,11 @@ app.listen(PORT, async () => {
   await initializeDatabase();
   await initializeRedis();
 
-  // START TELEMETRY
+  // START BACKGROUND WORKERS
   startTelemetryWorker();
-
-  // Clean Dead and revoked REFRESH TOKENS
   startCleanupWorker();
+  
+  // START WEBHOOK PIPELINE
+  startWebhookWorker(); 
+  startCronWorker();
 });

@@ -40,8 +40,25 @@ export class AuthController {
 
       res.redirect('/portal/dashboard');
     } catch (error) {
-      console.error('Exchange Error:', error);
-      res.status(401).send('Authentication Exchange Failed.');
+      // Safely extract the exact error message from the IDP response if it exists
+      const idpErrorMsg = error.response?.data?.error || error.message;
+      
+      // Check if the IDP actively rejected the token exchange (e.g., cross-tenant spoofing)
+      if (error.response?.status === 403) {
+        console.warn(`[SECURITY WARNING] Token exchange blocked by IDP: ${idpErrorMsg}`);
+        // Graceful deflection: Force the user to restart the flow safely from the beginning
+        return res.redirect(CONFIG.getLoginUrl()); 
+      }
+
+      // Check if the auth code was just expired or invalid (401)
+      if (error.response?.status === 401) {
+        console.warn(`[AUTH] Invalid or expired auth code used. Redirecting to login.`);
+        return res.redirect(CONFIG.getLoginUrl());
+      }
+
+      // Generic fallback for actual server crashes or network timeouts (500s)
+      console.error('[SYSTEM ERROR] IDP Communication Failure:', idpErrorMsg);
+      res.status(500).send('Authentication Service is currently unavailable. Please try again later.');
     }
   }
 

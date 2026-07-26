@@ -559,4 +559,215 @@ export class QueryService {
       }))
     };
   }
+
+  // --- WEBHOOKS & EVENT DELIVERY ---
+
+  static async createWebhookEndpoint(tenantId: string, url: string, signingSecret: string, events?: string[]) {
+    const query = `
+      INSERT INTO webhook_endpoints (tenant_id, url, signing_secret, subscribed_events) 
+      VALUES ($1, $2, $3, $4) 
+      RETURNING id, signing_secret, created_at;
+    `;
+    const res = await pool.query(query, [tenantId, url, signingSecret, JSON.stringify(events || ['*'])]);
+    return res.rows[0];
+  }
+
+  static async getActiveWebhookEndpoints(tenantId: string, event: string) {
+    const query = `
+      SELECT id FROM webhook_endpoints 
+      WHERE tenant_id = $1 AND is_active = TRUE AND subscribed_events @> $2::jsonb
+    `;
+    const res = await pool.query(query, [tenantId, JSON.stringify([event])]);
+    return res.rows;
+  }
+
+  static async createDeliveryLog(endpointId: string, eventType: string, payload: any) {
+    const query = `
+      INSERT INTO webhook_delivery_logs (endpoint_id, event_type, payload) 
+      VALUES ($1, $2, $3) RETURNING id
+    `;
+    const res = await pool.query(query, [endpointId, eventType, JSON.stringify(payload)]);
+    return res.rows[0].id;
+  }
+
+  static async getWebhookEndpointCredentials(endpointId: string) {
+    const query = `SELECT url, signing_secret FROM webhook_endpoints WHERE id = $1 AND is_active = TRUE`;
+    const res = await pool.query(query, [endpointId]);
+    return res.rows[0];
+  }
+
+  static async updateDeliveryLogSuccess(logId: string, statusCode: number) {
+    const query = `
+      UPDATE webhook_delivery_logs 
+      SET status = 'SUCCESS', http_status_code = $1, attempts = attempts + 1 
+      WHERE id = $2
+    `;
+    await pool.query(query, [statusCode, logId]);
+  }
+
+  static async updateDeliveryLogFailure(logId: string, statusCode: number, isDeadLetter: boolean) {
+    const status = isDeadLetter ? 'FAILED' : 'PENDING';
+    const query = `
+      UPDATE webhook_delivery_logs 
+      SET attempts = attempts + 1, http_status_code = $1, status = $2 
+      WHERE id = $3 RETURNING attempts
+    `;
+    const res = await pool.query(query, [statusCode, status, logId]);
+    return res.rows[0].attempts;
+  }
+
+  // --- ADMIN UI WEBHOOK QUERIES ---
+
+  static async getWebhooksByTenant(tenantId: string) {
+    const query = `
+      SELECT id, url, subscribed_events, is_active, created_at 
+      FROM webhook_endpoints 
+      WHERE tenant_id = $1 
+      ORDER BY created_at DESC
+    `;
+    const res = await pool.query(query, [tenantId]);
+    return res.rows;
+  }
+
+  static async deleteWebhookEndpoint(id: string, tenantId: string) {
+    const query = `
+      DELETE FROM webhook_endpoints 
+      WHERE id = $1 AND tenant_id = $2 
+      RETURNING id
+    `;
+    const res = await pool.query(query, [id, tenantId]);
+    return res.rows[0];
+  }
+
+  /**
+   * Returns the count of recent webhook failures or dead-lettered events 
+   * for a tenant within the last hour.
+   */
+  static async getRecentWebhookFailures(tenantId: string): Promise<boolean> {
+    const query = `
+      SELECT COUNT(*) as failure_count
+      FROM webhook_delivery_logs dl
+      JOIN webhook_endpoints we ON dl.endpoint_id = we.id
+      WHERE we.tenant_id = $1 
+        -- 1. Identify true failures (Dead-letters OR active retries)
+        AND (dl.status = 'FAILED' OR (dl.status = 'PENDING' AND dl.attempts > 0))
+        -- 2. SELF-HEALING: Only flag if the failure is NEWER than the most recent SUCCESS
+        AND dl.created_at > COALESCE((
+          SELECT MAX(created_at) 
+          FROM webhook_delivery_logs success_logs
+          WHERE success_logs.endpoint_id = dl.endpoint_id 
+            AND success_logs.status = 'SUCCESS'
+        ), NOW() - INTERVAL '30 minutes')
+    `;
+    const res = await pool.query(query, [tenantId]);
+    const count = parseInt(res.rows[0]?.failure_count || '0', 10);
+    return count > 0;
+  }
+
+  static async getUnsyncedUsersForTenant(tenantId: string) {
+    const query = `
+      WITH LastSyncState AS (
+        SELECT 
+          dl.payload->>'userId' AS sync_user_id,
+          MAX(dl.created_at) AS last_sync_time,
+          (array_agg(dl.status ORDER BY dl.created_at DESC))[1] AS last_status
+        FROM webhook_delivery_logs dl
+        JOIN webhook_endpoints we ON dl.endpoint_id = we.id
+        WHERE we.tenant_id = $1 AND dl.event_type = 'identity.sync.forced'
+        GROUP BY dl.payload->>'userId'
+      )
+      SELECT u.*, wm.status as workspace_status, wm.is_tenant_admin
+      FROM users u
+      JOIN workspace_memberships wm ON u.id = wm.user_id
+      LEFT JOIN LastSyncState lss ON u.id::text = lss.sync_user_id
+      WHERE wm.tenant_id = $1
+        AND (
+          lss.sync_user_id IS NULL 
+          OR lss.last_status IN ('FAILED', 'PENDING') -- FIX: Catch active dead-letters and retries
+          OR u.updated_at > lss.last_sync_time 
+        )
+    `;
+    const res = await pool.query(query, [tenantId]);
+    return res.rows;
+  }
+
+  static async pruneWebhookLedger() {
+    // 1. Delete all non-sync standard logs older than 30 days
+    await pool.query(`
+      DELETE FROM webhook_delivery_logs 
+      WHERE event_type != 'identity.sync.forced' 
+      AND created_at < NOW() - INTERVAL '30 days'
+    `);
+
+    // 2. The Smart Prune: Delete duplicate SUCCESS syncs, keeping only the latest 1 per user
+    const pruneQuery = `
+      WITH RankedLogs AS (
+        SELECT id,
+               ROW_NUMBER() OVER(
+                 PARTITION BY endpoint_id, payload->>'userId' 
+                 ORDER BY created_at DESC
+               ) as rank
+        FROM webhook_delivery_logs
+        WHERE event_type = 'identity.sync.forced' AND status = 'SUCCESS'
+      )
+      DELETE FROM webhook_delivery_logs
+      WHERE id IN (SELECT id FROM RankedLogs WHERE rank > 1)
+    `;
+    
+    const res = await pool.query(pruneQuery);
+    return res.rowCount || 0;
+  }
+
+  // --- SCHEDULED WEBHOOK QUERIES ---
+
+  /**
+   * Fetches all globally active endpoints subscribed to a specific batch event
+   */
+  static async getEndpointsBySubscription(event: string) {
+    const query = `
+      SELECT id, tenant_id 
+      FROM webhook_endpoints 
+      WHERE is_active = TRUE AND subscribed_events @> $1::jsonb
+    `;
+    const res = await pool.query(query, [JSON.stringify([event])]);
+    return res.rows;
+  }
+
+  /**
+   * Fetches audit logs strictly newer than the provided high-water mark timestamp
+   */
+  static async getAuditLogsSince(tenantId: string, since: Date, limit: number = 500) {
+    const query = `
+      SELECT id, event_type, actor_id, ip_address, created_at, metadata 
+      FROM audit_logs 
+      WHERE tenant_id = $1 AND created_at > $2 
+      ORDER BY created_at ASC 
+      LIMIT $3
+    `;
+    const res = await pool.query(query, [tenantId, since, limit]);
+    return res.rows;
+  }
+
+  // --- SUPERADMIN SPECIFIC QUERIES ---
+
+  // Fetch a global user by ID (used for SuperAdmin refresh flows)
+  static async getGlobalUserById(userId: string) {
+    const res = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
+    return res.rows[0];
+  }
+  
+  // Fetches the complete user record strictly for global authentication
+  static async getUserByEmailForAuth(email: string) {
+    const res = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    return res.rows[0];
+  }
+
+  // Logs critical control plane events to the immutable ledger
+  static async logSuperAdminEvent(actorId: string, action: string, ipAddress: string) {
+    const query = `
+      INSERT INTO superadmin_audit_logs (actor_id, action, ip_address) 
+      VALUES ($1, $2, $3)
+    `;
+    await pool.query(query, [actorId, action, ipAddress]);
+  }
 }

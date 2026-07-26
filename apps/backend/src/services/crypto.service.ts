@@ -139,6 +139,13 @@ export class CryptoService {
     return { rawKey, keyPrefix, keyHash };
   }
 
+  // --- WEBHOOK SECURITY ---
+  static generateWebhookSecret(): string {
+    // Generate 24 bytes of cryptographically secure randomness
+    const randomHex = crypto.randomBytes(24).toString('hex');
+    return `wh_sec_${randomHex}`;
+  }
+
   // --- JWKS PUBLIC KEY EXPORT ---
   static getJWKS() {
     // Convert the PEM Public Key into a standard JWK format

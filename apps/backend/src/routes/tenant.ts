@@ -3,7 +3,7 @@ import { TenantController } from '../controllers/tenant.controller.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.js';
 import { uploadLogo } from '../middlewares/upload.js';
 
-const router = Router();
+const router: Router = Router();
 
 router.post('/logo', uploadLogo.single('logo'), (req, res) => {
   if (!req.file) {

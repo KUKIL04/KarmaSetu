@@ -24,6 +24,16 @@ export const requireAuth = async (req, res, next) => {
     // The Access Token is expired or missing. Can we heal the session?
     if (refreshToken) {
       try {
+
+        // ---> FIX: THE HARD BLOCK CHECK <---
+        // If the SDK tells us this is a local security ban, DO NOT try to refresh.
+        if (error.message.includes('revoked locally')) {
+          console.log('🛑 Hard block detected in local memory. Instantly terminating session.');
+          res.clearCookie('tenant_session');
+          res.clearCookie('tenant_refresh');
+          return res.redirect('/');
+        }
+
         console.log('🔄 Access token expired. Attempting silent refresh via SDK...');
         
         // 1. Call your AuthEntry Backend via the SDK

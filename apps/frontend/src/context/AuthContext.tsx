@@ -15,6 +15,7 @@ export interface TenantSettings {
   name: string;
   logoUrl: string;
   themeColor: string;
+  customDomain?: string | null;
 }
 
 interface AuthContextType {

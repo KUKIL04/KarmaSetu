@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { QueryService } from '../services/query.service.js';
 import { CryptoService } from '../services/crypto.service.js';
 import { redisClient } from '../db/redis.js';
-import { pool } from '../db/index.js';
 import { OtpService } from '../services/otp.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { ApiKeyRequest } from '../middlewares/api-key.js';
@@ -19,13 +18,11 @@ export class AuthController {
       }
 
       // Query the global identity matrix directly, bypassing workspace memberships
-      const userRes = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
+      const user = await QueryService.getUserByEmailForAuth(email);
       
-      if (userRes.rows.length === 0) {
+      if (!user) {
         return res.status(401).json({ error: 'Invalid credentials' });
       }
-
-      const user = userRes.rows[0];
 
       // Instant denial if they lack the hardware flag
       if (!user.is_superadmin) {
@@ -54,10 +51,7 @@ export class AuthController {
       await QueryService.saveRefreshToken(user.id, 'SYSTEM', hashedRefresh, expiry);
 
       // Log the login event directly to the highly secure superadmin_audit_logs
-      await pool.query(
-        `INSERT INTO superadmin_audit_logs (actor_id, action, ip_address) VALUES ($1, $2, $3)`,
-        [user.id, 'SUPERADMIN_LOGIN', req.ip || '127.0.0.1']
-      );
+      await QueryService.logSuperAdminEvent(user.id, 'SUPERADMIN_LOGIN', req.ip || '127.0.0.1');
 
       return res.json({
         accessToken,
@@ -85,44 +79,50 @@ export class AuthController {
         return res.status(400).json({ error: 'Email and Password are required' });
       }
 
+      // 1. Check if they have ANY workspaces
       const workspaces = await QueryService.getTenantsByEmail(email);
-      
       if (workspaces.length === 0) {
         return res.status(401).json({ error: 'Invalid credentials' });
       }
 
-      // Filter workspaces. If a specific target was requested via URL, isolate it.
-      let activeWorkspaces = workspaces.filter(w => w.tenant_status === 'ACTIVE');
+      // 2. OAUTH TARGETING: If a specific target was requested via URL, isolate it first.
+      let contextualWorkspaces = workspaces;
       if (targetTenantId) {
-        // Does this user actually belong to the requested target?
-        const isAuthorizedForTarget = activeWorkspaces.some(w => w.tenant_id === targetTenantId);
+        contextualWorkspaces = workspaces.filter(w => w.tenant_id === targetTenantId);
         
-        if (!isAuthorizedForTarget) {
-          console.warn(`[SECURITY] Blocked cross-tenant login attempt. User ${workspaces[0].user_id} attempted to target ${targetTenantId}`);
+        if (contextualWorkspaces.length === 0) {
+          console.warn(`[SECURITY] Blocked cross-tenant login attempt. User attempted to target ${targetTenantId}`);
           return res.status(403).json({ 
             error: 'OAUTH_SECURITY_VIOLATION',
             message: 'The requested workspace context is invalid or you do not have permission to access it.'
           });
         }
-        activeWorkspaces = activeWorkspaces.filter(w => w.tenant_id === targetTenantId);
       }
 
-      // If ALL their workspaces are frozen, verify their password and then reject them immediately
+      // 3. SUPERADMIN FREEZE CHECK (Tenant Status)
+      const activeWorkspaces = contextualWorkspaces.filter(w => w.tenant_status === 'ACTIVE');
       if (activeWorkspaces.length === 0) {
-        const match = await CryptoService.verifyPassword(password, workspaces[0].password_hash);
+        const match = await CryptoService.verifyPassword(password, contextualWorkspaces[0].password_hash);
         if (!match) return res.status(401).json({ error: 'Invalid credentials' });
 
-        // Extract the actual company names
-        const tenantNames = workspaces.map(w => w.company_name).join(', ');
-        
-        // Dynamically format the message based on how many workspaces they have
-        const message = workspaces.length === 1
-          ? `Your workspace (${tenantNames}) has been suspended.`
-          : `Your associated workspaces (${tenantNames}) have been suspended.`;
-
+        const tenantNames = contextualWorkspaces.map(w => w.company_name).join(', ');
         return res.status(403).json({ 
           error: 'WORKSPACE_FROZEN', 
-          message
+          message: contextualWorkspaces.length === 1
+            ? `Your workspace (${tenantNames}) has been suspended.`
+            : `Your associated workspaces (${tenantNames}) have been suspended.`
+        });
+      }
+
+      // 4. HR ADMIN SUSPENSION CHECK (User Status)
+      const accessibleWorkspaces = activeWorkspaces.filter(w => w.status !== 'SUSPENDED');
+      if (accessibleWorkspaces.length === 0) {
+        const match = await CryptoService.verifyPassword(password, activeWorkspaces[0].password_hash);
+        if (!match) return res.status(401).json({ error: 'Invalid credentials' });
+
+        return res.status(403).json({ 
+          error: 'USER_SUSPENDED', 
+          message: 'Your access to this workspace has been suspended by your administrator.'
         });
       }
 
@@ -137,7 +137,7 @@ export class AuthController {
       }
 
       // 2. Check Brute-Force Password Lockout (SEPARATE KEY)
-      const lockoutKey = `bl:user:${targetRecord.user_id}`;
+      const lockoutKey = `lockout:user:${targetRecord.user_id}`;
       const isLocked = await redisClient.get(lockoutKey);
       
       if (isLocked) {
@@ -164,6 +164,9 @@ export class AuthController {
       // Clear the brute-force tracking keys upon successful login
       await redisClient.del(lockoutKey);
       await redisClient.del(`login_attempts:${targetRecord.user_id}`);
+
+      // Clear the Tenant-Specific security lockout (resolves the Penalty Box bug!)
+      await redisClient.del(`bl:tenant:${targetRecord.tenant_id}:${targetRecord.user_id}`);
 
       // MULTI-TENANT RESOLUTION
       if (workspaces.length > 1 && !targetTenantId) {
@@ -293,7 +296,10 @@ export class AuthController {
       const user = await QueryService.getUserByIdAndTenant(decoded.userId, tenantId);
       
       if (!user || user.status === 'SUSPENDED') {
-         return res.status(403).json({ error: 'Your access to this workspace has been suspended.' });
+        return res.status(403).json({ 
+          error: 'USER_SUSPENDED', 
+          message: 'Your access to this workspace has been suspended.' 
+        });
       }
 
       // Kill the old session if they are switching workspaces ---
@@ -304,6 +310,9 @@ export class AuthController {
 
       // --- THE ENTERPRISE CONTEXT AGGREGATION ---
       const accessContext = await QueryService.getUserAccessContext(user.id, user.tenant_id);
+
+      // Clear the tenant-specific blacklist so the fresh tokens actually work
+      await redisClient.del(`bl:tenant:${user.tenant_id}:${user.id}`);
 
       // 3. Generate Final Credentials
       const accessToken = CryptoService.generateAccessToken({
@@ -552,9 +561,9 @@ export class AuthController {
       }
 
       // SECURITY CHECK: Verify the user exists in the database FIRST
-      const userCheck = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+      const existingUser = await QueryService.getGlobalUserByEmail(email);
       
-      if (userCheck.rows.length === 0) {
+      if (!existingUser) {
         // Fail fast: Prevent OTP dispatch and alert the frontend immediately
         return res.status(404).json({ error: 'No active account found with this corporate email.' });
       }
@@ -650,8 +659,7 @@ export class AuthController {
       // ==========================================
       if (!tokenRecord.tenant_id) {
         // Query the global identity matrix directly
-        const userRes = await pool.query('SELECT * FROM users WHERE id = $1', [tokenRecord.user_id]);
-        const user = userRes.rows[0];
+        const user = await QueryService.getGlobalUserById(tokenRecord.user_id);
 
         // Ensure they still have SuperAdmin clearance and haven't been blacklisted
         if (!user || !user.is_superadmin || user.is_blacklisted) {
@@ -696,6 +704,83 @@ export class AuthController {
       });
 
       return res.json({ accessToken: newAccessToken });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- DIRECT LAUNCH ISSUANCE (Single-Click SSO) ---
+  static async issueLaunchCode(req: any, res: Response, next: NextFunction) {
+    try {
+      // 1. Securely extract identity from the authenticated session middleware
+      const userId = req.user?.userId;
+      const tenantId = req.user?.tenantId; 
+      
+      if (!userId || !tenantId) {
+        return res.status(401).json({ error: 'Unauthorized launch request: Session context missing' });
+      }
+
+      // 2. Fetch tenant settings to get their registered software domain
+      const tenantSettings = await QueryService.getTenantSettings(tenantId);
+      const targetDomain = tenantSettings?.custom_domain || 'http://localhost:5000';
+
+      // 3. Re-verify the user is active and not suspended
+      const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
+      if (!userRecord || userRecord.status === 'SUSPENDED') {
+        return res.status(403).json({ error: 'User is suspended in this workspace' });
+      }
+
+      // 4. Generate the FULL enterprise credentials
+      const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
+
+      const accessToken = CryptoService.generateAccessToken({
+        userId: userRecord.id,
+        tenantId: userRecord.tenant_id,
+        isAdmin: userRecord.is_tenant_admin,
+        email: userRecord.email,
+        firstName: userRecord.first_name,
+        lastName: userRecord.last_name,
+        status: userRecord.status,
+        roles: accessContext.roles,
+        modules: accessContext.modules
+      });
+
+      const rawRefreshToken = CryptoService.generateRandomToken();
+      const hashedRefresh = CryptoService.hashToken(rawRefreshToken);
+      const expiry = new Date();
+      expiry.setDate(expiry.getDate() + 7);
+
+      await QueryService.saveRefreshToken(userRecord.id, userRecord.tenant_id, hashedRefresh, expiry);
+
+      const userPayload = {
+        id: userRecord.id,
+        email: userRecord.email,
+        firstName: userRecord.first_name,
+        lastName: userRecord.last_name,
+        status: userRecord.status,
+        isAdmin: userRecord.is_tenant_admin,
+        roles: accessContext.roles,
+        modules: accessContext.modules
+      };
+
+      // 5. Generate a 60-second secure auth code
+      const authCode = crypto.randomBytes(32).toString('hex');
+      
+      // 6. VAULT THE FULL PAYLOAD: Matches exchangeCode expectations perfectly
+      const codePayload = JSON.stringify({ 
+        accessToken, 
+        refreshToken: rawRefreshToken, 
+        user: userPayload, 
+        tenantId: userRecord.tenant_id 
+      });
+      
+      await redisClient.setEx(`auth_code:${authCode}`, 60, codePayload);
+
+      // 7. Construct the absolute callback URL for the client software
+      const cleanDomain = targetDomain.startsWith('http') ? targetDomain : `https://${targetDomain}`;
+      const callbackUrl = `${cleanDomain}/callback?code=${authCode}`;
+
+      return res.json({ success: true, redirectUrl: callbackUrl });
     } catch (err) {
       next(err);
     }

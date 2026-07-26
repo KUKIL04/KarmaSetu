@@ -3,7 +3,7 @@ import { AuthController } from '../controllers/auth.controller.js';
 import { requireAuth } from '../middlewares/auth.js';
 import { requireApiKey } from '../middlewares/api-key.js';
 
-const router = Router();
+const router: Router = Router();
 
 router.get('/invite/:token', AuthController.verifyInviteToken);
 router.post('/login', AuthController.login);
@@ -13,6 +13,7 @@ router.post('/register', AuthController.registerFromInvite);
 router.post('/forgot-password', AuthController.forgotPassword);
 router.post('/reset-password', AuthController.resetPassword);
 router.post('/refresh', AuthController.refreshToken);
+router.post('/launch-token', requireAuth, AuthController.issueLaunchCode);
 router.post('/logout', AuthController.logout);
 
 // --- Public endpoint for Dynamic OAuth Branding ---

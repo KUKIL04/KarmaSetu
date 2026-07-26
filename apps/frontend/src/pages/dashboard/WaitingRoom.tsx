@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { UserAPI } from '../../api/user.api';
 import { AuthAPI } from '../../api/auth.api';
-import { RefreshCw, LogOut, ShieldCheck, Hourglass, ArrowRightLeft, Building2, X, ArrowRight } from 'lucide-react';
+import { RefreshCw, LogOut, ShieldCheck, Hourglass, ArrowRightLeft, Building2, X, ArrowRight, Ban } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import AuthLayout from '../../components/layout/AuthLayout';
 
@@ -20,7 +20,9 @@ export default function WaitingRoom() {
   const [isSwitching, setIsSwitching] = useState(false);
   const [hasMultipleWorkspaces, setHasMultipleWorkspaces] = useState(false);
 
-  // NEW: Silently check for other workspaces on mount
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  // Silently check for other workspaces on mount
   useEffect(() => {
     AuthAPI.getAvailableWorkspaces().then(res => {
       if (res.tenants && res.tenants.length > 0) {
@@ -69,9 +71,16 @@ export default function WaitingRoom() {
       
       // Force a reload to route them correctly (either to dashboard or back here if also pending)
       window.location.reload(); 
-    } catch (error) {
-      console.error("Failed to switch workspace", error);
+    } catch (err: any) {
       setIsSwitching(false);
+      // Safely extract the IDP error
+      if (err.response?.data?.error === 'USER_SUSPENDED') {
+        setSwitchError('Your access to this workspace has been suspended.');
+      } else if (err.response?.data?.error === 'WORKSPACE_FROZEN') {
+        setSwitchError('This organization is currently suspended.');
+      } else {
+        setSwitchError('Failed to access workspace.');
+      }
     }
   };
 
@@ -176,6 +185,15 @@ export default function WaitingRoom() {
             </div>
 
             <div className="p-6 overflow-y-auto neumorphic-scrollbar space-y-3 text-left">
+              
+              {/* Error Banner */}
+              {switchError && (
+                <div className="mb-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-xs font-bold flex items-center">
+                  <Ban className="w-4 h-4 mr-2 shrink-0" />
+                  {switchError}
+                </div>
+              )}
+
               {isSwitching && availableWorkspaces.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 text-slate-400">
                   <RefreshCw className="w-8 h-8 animate-spin mb-4 text-gamboge-500" />

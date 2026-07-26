@@ -3,7 +3,7 @@ import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-do
 import { InputField } from '../../components/ui/InputField';
 import { AuthAPI } from '../../api/auth.api';
 import { useAuth } from '../../hooks/useAuth';
-import { Loader2, Mail, Lock, Building2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Loader2, Mail, Lock, Building2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, AlertTriangle, CheckCircle2, User, Ban } from 'lucide-react';
 import AuthLayout from '../../components/layout/AuthLayout';
 
 interface TenantOption {
@@ -17,8 +17,7 @@ export default function Login() {
   const location = useLocation();
   const { login } = useAuth();
   
-  // NEW: Added 'REDIRECTING' to the step states
-  const [step, setStep] = useState<'CREDENTIALS' | 'WORKSPACE_SELECT' | 'FROZEN' | 'REDIRECTING' | 'SECURITY_BLOCK'>('CREDENTIALS');
+  const [step, setStep] = useState<'CREDENTIALS' | 'WORKSPACE_SELECT' | 'FROZEN' | 'USER_SUSPENDED' | 'REDIRECTING' | 'SECURITY_BLOCK'>('CREDENTIALS');
   const [securityMessage, setSecurityMessage] = useState('');
   const [availableTenants, setAvailableTenants] = useState<TenantOption[]>([]);
   const [tempToken, setTempToken] = useState<string | null>(null);
@@ -36,6 +35,17 @@ export default function Login() {
   const targetHost = redirectUri ? (() => {
     try { return new URL(redirectUri).hostname; } catch { return 'Target Application'; }
   })() : '';
+
+  useEffect(() => {
+    // Intercept the hard-logout message from the frontend Axios interceptor
+    if (location.state?.message === 'Your access to this workspace has been suspended.') {
+      setFrozenMessage(location.state.message);
+      setStep('USER_SUSPENDED');
+      
+      // Clean up the history state so the error doesn't lock the UI on reload
+      window.history.replaceState({}, document.title);
+    }
+  }, [location]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFormData({ ...formData, [e.target.name]: e.target.value });
 
@@ -69,6 +79,9 @@ export default function Login() {
       if (err.response?.data?.error === 'WORKSPACE_FROZEN') {
         setFrozenMessage(err.response?.data?.message || 'Your workspace access has been suspended.');
         setStep('FROZEN');
+      } else if (err.response?.data?.error === 'USER_SUSPENDED') {
+        setFrozenMessage('Your access to this workspace has been suspended.'); 
+        setStep('USER_SUSPENDED');
       } else if (err.response?.data?.error === 'OAUTH_SECURITY_VIOLATION') {
         setSecurityMessage(err.response?.data?.message || 'A security violation was detected.');
         setStep('SECURITY_BLOCK');
@@ -97,6 +110,12 @@ export default function Login() {
       if (err.response?.data?.error === 'WORKSPACE_FROZEN') {
         setFrozenMessage(err.response?.data?.message || 'Your workspace access has been suspended.');
         setStep('FROZEN');
+      } else if (err.response?.data?.error === 'USER_SUSPENDED') {
+        setFrozenMessage('Your access to this workspace has been suspended.'); 
+        setStep('USER_SUSPENDED');
+      } else if (err.response?.data?.error === 'OAUTH_SECURITY_VIOLATION') {
+        setSecurityMessage(err.response?.data?.message || 'A security violation was detected.');
+        setStep('SECURITY_BLOCK');
       } else {
         setError(err.response?.data?.error || 'Failed to access workspace');
         setStep('CREDENTIALS');
@@ -114,12 +133,14 @@ export default function Login() {
               {step === 'CREDENTIALS' && 'Welcome Back'}
               {step === 'WORKSPACE_SELECT' && 'Select Workspace'}
               {step === 'FROZEN' && 'Access Suspended'}
+              {step === 'USER_SUSPENDED' && 'Access Suspended'}
               {step === 'REDIRECTING' && 'Authentication Successful'}
             </h2>
             <p className="text-sm text-slate-500 mt-1.5 font-medium">
               {step === 'CREDENTIALS' && 'Authenticate to access your secure workspace.'}
               {step === 'WORKSPACE_SELECT' && `Found ${availableTenants.length} environments linked to this identity.`}
               {step === 'FROZEN' && 'Your organization\'s network access has been revoked.'}
+              {step === 'USER_SUSPENDED' && 'Your privileges for this environment have been revoked.'}
               {step === 'REDIRECTING' && 'Establishing secure connection...'}
             </p>
         </div>
@@ -249,6 +270,52 @@ export default function Login() {
               </button>
             </div>
           )}
+
+          {step === 'USER_SUSPENDED' && (
+          <div className="animate-in zoom-in-95 duration-300 text-center py-6">
+            <div className="absolute top-0 left-0 w-full h-1 bg-red-500"></div>
+            
+            <div className="flex justify-center mb-6">
+              <div className="relative">
+                <div className="absolute inset-0 rounded-full animate-ping opacity-20 bg-red-500"></div>
+                <div className="bg-lightgray p-4 rounded-full border border-red-100 shadow-sm relative z-10">
+                  <User className="w-10 h-10 text-red-500" /> {/* Import User from lucide-react */}
+                </div>
+              </div>
+            </div>
+
+            <h3 className="text-xl font-bold text-slate-800 mb-3 tracking-tight">Access Suspended</h3>
+            
+            <div className="bg-red-50/50 border border-red-100 p-4 rounded-2xl mb-6 text-left">
+              <div className="flex items-start">
+                <Ban className="w-5 h-5 text-red-500 mr-3 shrink-0 mt-0.5" /> {/* Import Ban from lucide-react */}
+                <div>
+                  <p className="text-sm text-slate-700 font-bold mb-1">
+                    {frozenMessage}
+                  </p>
+                  <p className="text-sm text-slate-600 font-medium leading-relaxed">
+                    Your privileges for this environment have been revoked by your workspace administrator. You cannot authenticate at this time.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500 font-semibold mb-8 px-4">
+              If you believe this is an error, please contact your internal IT or HR department.
+            </p>
+
+            <button 
+              onClick={() => {
+                setStep('CREDENTIALS');
+                setFormData({ email: '', password: '' });
+              }}
+              className="w-full flex items-center justify-center space-x-2 py-4 text-slate-600 bg-white hover:bg-slate-50 shadow-sm border border-slate-200 font-bold rounded-2xl text-xs tracking-widest uppercase transition-all"
+            >
+              <ArrowLeft className="w-4 h-4 mr-2" />
+              <span>Return to Login</span>
+            </button>
+          </div>
+        )}
 
           {step === 'SECURITY_BLOCK' && (
             <div className="animate-in zoom-in-95 duration-300 text-center py-6">

@@ -163,4 +163,31 @@ export const AdminAPI = {
     const response = await apiClient.delete(`/admin/api-keys/${id}`);
     return response.data;
   },
+
+  // -- Webhooks Integrations --
+  getWebhooks: async () => {
+    const response = await apiClient.get('/admin/webhooks');
+    return response.data;
+  },
+
+  createWebhook: async (url: string, events: string[]) => {
+    const response = await apiClient.post('/admin/webhooks', { url, events });
+    return response.data; // Returns { success, endpointId, signingSecret }
+  },
+
+  deleteWebhook: async (id: string) => {
+    const response = await apiClient.delete(`/admin/webhooks/${id}`);
+    return response.data;
+  },
+
+  getPendingSyncCount: async () => {
+    const response = await apiClient.get('/admin/directory/sync-pending');
+    return response.data;
+  },
+
+  triggerGlobalSGCSync: async () => {
+    // Expected backend response: { success: true, count: 142, details: '...' }
+    const response = await apiClient.post('/admin/directory/sync-pending');
+    return response.data;
+  },
 };

@@ -61,6 +61,11 @@ export const AuthAPI = {
     return response.data;
   },
 
+  requestLaunchCode: async () => {
+    const response = await apiClient.post('/auth/launch-token');
+    return response.data; // Returns { success, redirectUrl }
+  },
+
   logout: async (refreshToken: string) => {
     // publicClient ensures this doesn't trigger 401 interceptors during the logout process
     const response = await publicClient.post('/auth/logout', { refreshToken });

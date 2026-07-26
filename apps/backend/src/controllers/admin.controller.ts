@@ -4,6 +4,7 @@ import { CryptoService } from '../services/crypto.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { redisClient } from '../db/redis.js';
 import { EmailService } from '../services/email.service.js';
+import { EventDispatcherService } from '../services/event-dispatcher.service.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -187,6 +188,16 @@ export class AdminController {
         await EmailService.sendStatusChangeEmail(userRecord.email, status);
       }
 
+      if (status === 'SUSPENDED') {
+        // 15-minute ban to instantly kill live Access Tokens at the API edge
+        await redisClient.setEx(`bl:tenant:${tenantId}:${id}`, 900, 'revoked');
+        // NOTE: We intentionally do NOT revoke refresh tokens in the DB here! 
+        // This allows for seamless account restoration.
+      } else if (status === 'ACTIVE') {
+        // If restored, lift the Redis block instantly
+        await redisClient.del(`bl:tenant:${tenantId}:${id}`);
+      }
+      
       await QueryService.logEvent(
         tenantId,
         req.user?.userId || null,
@@ -195,6 +206,14 @@ export class AdminController {
         req.headers['user-agent'] || 'unknown',
         { targetUserId: id, newStatus: status }
       );
+
+      // ---DISPATCH EVENT
+      // Priority 1 if SUSPENDED (Critical), Priority 2 if ACTIVE (Standard)
+      const priority = status === 'SUSPENDED' ? 1 : 2;
+      await EventDispatcherService.dispatch(tenantId, 'user.status.updated', {
+        userId: id,
+        status
+      }, priority);
 
       return res.json({ success: true, user: updatedUser });
     } catch (err) {
@@ -320,9 +339,10 @@ export class AdminController {
   static async grantBulkRoleAccess(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const adminId = req.user?.userId;
+      const tenantId = req.user?.tenantId;
       const { roleId, userIds } = req.body;
 
-      if (!adminId) return res.status(400).json({ error: 'Context invalid' });
+      if (!adminId || !tenantId) return res.status(400).json({ error: 'Context invalid' });
       if (!roleId || !Array.isArray(userIds)) {
         return res.status(400).json({ error: 'Role ID and array of User IDs are required' });
       }
@@ -330,6 +350,7 @@ export class AdminController {
       for (const userId of userIds) {
         await QueryService.assignUserRole(userId, roleId, adminId);
       }
+      await EventDispatcherService.dispatch(tenantId, 'user.role.granted', { userIds, roleId }, 2);
 
       return res.json({ success: true, message: `Role granted to ${userIds.length} personnel.` });
     } catch (err) {
@@ -347,7 +368,7 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
 
       await QueryService.revokeUserRole(userId, roleId);
-
+      await EventDispatcherService.dispatch(tenantId, 'user.role.revoked', { userId, roleId }, 1);
       return res.json({ success: true, message: 'Role revoked successfully' });
     } catch (err) {
       next(err);
@@ -378,6 +399,7 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
       await QueryService.revokeModuleAccess(tenantId, userId as string, moduleId as string);
+      await EventDispatcherService.dispatch(tenantId, 'user.module.revoked', { userId, moduleId }, 1);
       return res.json({ success: true, message: 'Access revoked successfully' });
     } catch (err) {
       next(err);
@@ -388,9 +410,10 @@ export class AdminController {
   static async grantBulkModuleAccess(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const adminId = req.user?.userId;
+      const tenantId = req.user?.tenantId;
       const { moduleId, userIds, accessLevel = 'READ' } = req.body;
 
-      if (!adminId) return res.status(400).json({ error: 'Context invalid' });
+      if (!adminId || !tenantId) return res.status(400).json({ error: 'Context invalid' });
       if (!moduleId || !Array.isArray(userIds)) {
         return res.status(400).json({ error: 'Module ID and array of User IDs are required' });
       }
@@ -398,6 +421,7 @@ export class AdminController {
       for (const userId of userIds) {
         await QueryService.assignUserModule(userId, moduleId, adminId, accessLevel);
       }
+      await EventDispatcherService.dispatch(tenantId, 'user.module.granted', { userIds, moduleId }, 2);
 
       return res.json({ success: true, message: `Access granted to ${userIds.length} personnel.` });
     } catch (err) {
@@ -453,8 +477,15 @@ export class AdminController {
       // 2. Blacklist the user in Redis to instantly kill any active Access Tokens
       if (revokedSession && revokedSession.user_id) {
         // Set expiry to 15 minutes (900 seconds) so Redis cleans up automatically
-        await redisClient.setEx(`bl:user:${revokedSession.user_id}`, 900, 'revoked');
+        await redisClient.setEx(`bl:tenant:${tenantId}:${revokedSession.user_id}`, 900, 'revoked');
       }
+
+      // --- DISPATCH EVENT (Priority 1 - Critical Security)
+      await EventDispatcherService.dispatch(tenantId, 'user.session.revoked', {
+        userId: revokedSession?.user_id,
+        tokenId,
+        reason: 'admin_revoked'
+      }, 1);
 
       return res.json({ success: true, message: 'Session terminated successfully' });
     } catch (err) {
@@ -485,7 +516,7 @@ export class AdminController {
       // 3. Nuke all database sessions for this user
       await QueryService.revokeAllUserTokensInWorkspace(userId, tenantId);
       // 4. Blacklist the user in Redis to instantly kill live Access Tokens
-      await redisClient.setEx(`bl:user:${userId}`, 900, 'revoked');
+      await redisClient.setEx(`bl:tenant:${tenantId}:${userId}`, 900, 'revoked');
 
       // 5. Send the notification email (NOT an OTP)
       await EmailService.sendForceResetNotification(userRecord.email);
@@ -499,6 +530,12 @@ export class AdminController {
         req.headers['user-agent'] || 'unknown',
         { targetUserId: userId }
       );
+
+      // --- DISPATCH EVENT (Priority 1 - Critical Security)
+      await EventDispatcherService.dispatch(tenantId, 'user.password_reset.forced', {
+        userId,
+        reason: 'admin_security_action'
+      }, 1);
       
       return res.json({ success: true, message: 'Credentials invalidated, sessions killed, and user notified.' });
     } catch (err) {
@@ -515,7 +552,7 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
       // 1. Delete the user's blacklist/lockout record from Redis
-      const redisKey = `bl:user:${userId}`;
+      const redisKey = `bl:tenant:${tenantId}:${userId}`;
       await redisClient.del(redisKey);
 
       // 2. Fetch the user's email to notify them
@@ -608,6 +645,203 @@ export class AdminController {
       });
 
       return res.json({ success: true, message: 'Workspace settings committed', settings: updatedSettings });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- WEBHOOK MANAGEMENT ENDPOINTS ---
+
+  static async registerWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const { url, events } = req.body;
+
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context invalid' });
+      if (!url) return res.status(400).json({ error: 'Webhook URL is required' });
+
+      // Generate the HMAC signing secret
+      const signingSecret = CryptoService.generateWebhookSecret();
+
+      const endpoint = await QueryService.createWebhookEndpoint(tenantId, url, signingSecret, events);
+
+      await QueryService.logEvent(
+        tenantId,
+        req.user?.userId || null,
+        'WEBHOOK_ENDPOINT_REGISTERED',
+        req.ip || '127.0.0.1',
+        req.headers['user-agent'] || 'unknown',
+        { url, events }
+      );
+
+      return res.status(201).json({
+        success: true,
+        endpointId: endpoint.id,
+        signingSecret: endpoint.signing_secret,
+        message: 'Webhook endpoint registered successfully.'
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getWebhooks(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+      
+      const webhooks = await QueryService.getWebhooksByTenant(tenantId);
+      return res.json(webhooks);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async deleteWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const webhookId = req.params.id as string;
+      
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      const deleted = await QueryService.deleteWebhookEndpoint(webhookId, tenantId);
+      
+      if (!deleted) {
+        return res.status(404).json({ error: 'Webhook not found' });
+      }
+
+      await QueryService.logEvent(
+        tenantId,
+        req.user?.userId || null,
+        'WEBHOOK_ENDPOINT_DELETED',
+        req.ip || '127.0.0.1',
+        req.headers['user-agent'] || 'unknown',
+        { webhookId }
+      );
+
+      return res.json({ success: true, message: 'Webhook endpoint removed.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- GLOBAL SGC BATCH SYNC (PRE-FLIGHT CHECK) ---
+  static async getPendingSyncCount(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // 1. Check if they even have webhooks configured
+      const activeEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
+      if (activeEndpoints.length === 0) {
+        return res.status(400).json({ error: 'No active webhook endpoints found. Please register a webhook URL before syncing.' });
+      }
+
+      // 2. Check for recent dead-letters or standard event failures
+      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
+
+      // 🚀 THE RECONCILIATION OVERRIDE:
+      // If standard webhooks are failing, we cannot trust the delta. Force full reconciliation count.
+      let syncTargetUsers;
+      if (isClientServerDown) {
+        syncTargetUsers = await QueryService.getUsersByTenant(tenantId);
+      } else {
+        syncTargetUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
+      }
+
+      return res.json({
+        success: true,
+        count: syncTargetUsers.length,
+        clientServerWarning: isClientServerDown
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+  
+  // --- GLOBAL SGC BATCH SYNC (EXECUTION) ---
+  static async syncAllPendingUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // 🛡️ DDOS / SPAM PROTECTION: 60-Second Redis Cooldown Lock
+      const lockKey = `lock:sgc_sync:${tenantId}`;
+      const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 60, NX: true });
+
+      if (!acquiredLock) {
+        return res.status(429).json({ 
+          error: 'Global sync is currently cooling down. To prevent overwhelming target infrastructure, please wait 60 seconds.' 
+        });
+      }
+
+      const activeEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
+      if (activeEndpoints.length === 0) {
+        // Clear lock if we abort early so they aren't punished for a missing config
+        await redisClient.del(lockKey);
+        return res.status(400).json({ 
+          success: false, 
+          error: 'No active webhook endpoints found. Please register a webhook URL before syncing.' 
+        });
+      }
+
+      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
+
+      // 🚀 THE RECONCILIATION OVERRIDE:
+      let unsyncedUsers;
+      if (isClientServerDown) {
+        unsyncedUsers = await QueryService.getUsersByTenant(tenantId);
+      } else {
+        unsyncedUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
+      }
+
+      // ✨ EARLY EXIT: If everything is already synced, prevent redundancy!
+      if (unsyncedUsers.length === 0) {
+        await redisClient.del(lockKey); // Free the lock since we didn't do any heavy lifting
+        return res.json({
+          success: true,
+          count: 0,
+          alreadySynced: true,
+          clientServerWarning: false,
+          details: 'All workspace identity states are already fully synchronized. No redundant sync required.'
+        });
+      }
+
+      let dispatchedCount = 0;
+
+      // Dispatch payloads for the target set
+      for (const user of unsyncedUsers) {
+        const accessContext = await QueryService.getUserAccessContext(user.id, tenantId);
+        
+        const syncPayload = {
+          userId: user.id,
+          email: user.email,
+          status: user.workspace_status || user.status, 
+          roles: accessContext?.roles || [],
+          modules: accessContext?.modules || [],
+          isAdmin: user.is_tenant_admin || false
+        };
+
+        await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 2);
+        dispatchedCount++;
+      }
+
+      await QueryService.logEvent(
+        tenantId,
+        req.user?.userId || null,
+        'GLOBAL_SGC_SYNC_TRIGGERED',
+        req.ip || '127.0.0.1',
+        req.headers['user-agent'] || 'unknown',
+        { count: dispatchedCount, serverDownWarning: isClientServerDown }
+      );
+
+      return res.json({ 
+        success: true, 
+        count: dispatchedCount,
+        details: isClientServerDown 
+          ? `Queued ${dispatchedCount} state recovery payloads. ⚠️ Warning: Recent webhook deliveries to this tenant have failed. Payloads will retry automatically.`
+          : `Successfully queued state synchronization payloads for ${dispatchedCount} workspace personnel.` 
+      });
     } catch (err) {
       next(err);
     }

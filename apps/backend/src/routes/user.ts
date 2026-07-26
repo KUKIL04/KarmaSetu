@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { UserController } from '../controllers/user.controller.js';
 import { requireAuth } from '../middlewares/auth.js';
 
-const router = Router();
+const router: Router = Router();
 
 // Wrap in closures to prevent ESM initialization errors
 router.get('/me', 

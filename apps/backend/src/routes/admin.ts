@@ -4,7 +4,7 @@ import { ApiKeyController } from '../controllers/apikey.controller.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.js';
 import { uploadLogo } from '../middlewares/upload.js';
 
-const router = Router();
+const router: Router = Router();
 
 router.post('/invite', requireAuth, requireAdmin, AdminController.inviteUser);
 
@@ -160,6 +160,38 @@ router.delete('/api-keys/:id',
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
   (req, res, next) => ApiKeyController.revokeKey(req as any, res, next)
+);
+
+// -- Webhook Integrations --
+router.post('/webhooks', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.registerWebhook(req as any, res, next)
+);
+
+router.get('/webhooks', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.getWebhooks(req as any, res, next)
+);
+
+router.delete('/webhooks/:id', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.deleteWebhook(req as any, res, next)
+);
+
+router.get('/directory/sync-pending', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.getPendingSyncCount(req as any, res, next)
+);
+
+// -- Global SGC Sync Integration --
+router.post('/directory/sync-pending', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.syncAllPendingUsers(req as any, res, next)
 );
 
 export default router;

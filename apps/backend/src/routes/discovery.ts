@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { CryptoService } from '../services/crypto.service.js';
 
-const router = Router();
+const router: Router = Router();
 
 // Standard OIDC / OAuth2 Discovery Endpoint for Public Keys
 router.get('/jwks.json', (req: Request, res: Response) => {

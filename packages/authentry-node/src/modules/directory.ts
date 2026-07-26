@@ -20,4 +20,25 @@ export class DirectoryModule {
     const response = await this.http.client.get(`/s2s/directory/audit-logs?limit=${limit}`);
     return response.data.logs;
   }
+
+  // --- SGC Sync (State Generation & Consolidation) ---
+  
+  /**
+   * Emergency Manual Override: Forces the auth service to push the absolute latest
+   * state of a user to your registered webhook, bypassing any dead-letter queues.
+   */
+  async syncUser(userId: string) {
+    const response = await this.http.client.post(`/s2s/directory/users/${userId}/sync`);
+    return response.data; // e.g., { status: 'SYNC_DISPATCHED', syncId: '...' }
+  }
+
+  // --- Webhook Management ---
+
+  /**
+   * Register a new webhook endpoint for receiving identity events.
+   */
+  async registerWebhook(url: string, events: string[] = ['user.session.revoked']) {
+    const response = await this.http.client.post('/s2s/directory/webhooks', { url, events });
+    return response.data; // Returns the endpoint ID and the auto-generated signing_secret
+  }
 }

@@ -37,23 +37,29 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     }
 
     // --- THE ENTERPRISE KILL SWITCH CHECK ---
-  // If the user isn't the SuperAdmin, check if their workspace is frozen
-  if (decodedPayload.tenantId !== 'SYSTEM') {
-    const isFrozen = await redisClient.get(`tenant:frozen:${decodedPayload.tenantId}`);
-    if (isFrozen) {
-      return res.status(401).json({ 
-        error: 'WORKSPACE_FROZEN', 
-        message: 'This workspace has been suspended by the platform administrator. All API access is denied.' 
-      });
+    // If the user isn't the SuperAdmin, check if their workspace is frozen
+    if (decodedPayload.tenantId !== 'SYSTEM') {
+      const isFrozen = await redisClient.get(`tenant:frozen:${decodedPayload.tenantId}`);
+      if (isFrozen) {
+        return res.status(401).json({ 
+          error: 'WORKSPACE_FROZEN', 
+          message: 'This workspace has been suspended by the platform administrator. All API access is denied.' 
+        });
+      }
     }
-  }
 
-    // 2. Check the Redis Blacklist using the decoded userId
-    // If an admin killed their session, this key will exist
-    const isBlacklisted = await redisClient.get(`bl:user:${decodedPayload.userId}`);
-    
-    if (isBlacklisted) {
-      return res.status(401).json({ error: 'Unauthorized: Session has been forcefully terminated' });
+    // --- 1. GLOBAL BLACKLIST CHECK (SuperAdmin Only) ---
+    const isGloballyBlacklisted = await redisClient.get(`bl:user:${decodedPayload.userId}`);
+    if (isGloballyBlacklisted) {
+      return res.status(401).json({ error: 'Unauthorized: Platform access permanently revoked.' });
+    }
+
+    // --- 2. TENANT BLACKLIST CHECK (Workspace Admins) ---
+    if (decodedPayload.tenantId !== 'SYSTEM') {
+      const isTenantBlacklisted = await redisClient.get(`bl:tenant:${decodedPayload.tenantId}:${decodedPayload.userId}`);
+      if (isTenantBlacklisted) {
+        return res.status(401).json({ error: 'Unauthorized: Session forcefully terminated in this workspace.' });
+      }
     }
 
     // 3. Attach payload and proceed
