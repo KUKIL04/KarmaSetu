@@ -149,14 +149,21 @@ export default function AdminLayout() {
 
       {/* 🚀 FIXED: Main area is exclusively responsible for scrolling page content */}
       <main 
-        className={`flex-1 h-screen overflow-y-auto scroll-smooth transition-all duration-300 relative ${isMobile ? 'pt-24 p-4' : 'p-8 lg:p-12'}`}
+        className="flex-1 h-screen overflow-y-auto scroll-smooth transition-all duration-300 relative flex flex-col"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--theme-500) 15%, #f8fafc)',
-          backgroundImage: `linear-gradient(135deg, color-mix(in srgb, var(--theme-500) 6%, transparent) 0%, transparent 100%), url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='2' cy='2' r='1.5' fill='${svgDotColor}' fill-opacity='0.6'/%3E%3C/svg%3E")`,
+          backgroundImage: `
+            linear-gradient(135deg, color-mix(in srgb, var(--theme-500) 6%, transparent) 0%, transparent 100%),
+            url("data:image/svg+xml,%3Csvg width='24' height='24' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='2' cy='2' r='1.5' fill='${svgDotColor}' fill-opacity='0.6'/%3E%3C/svg%3E")
+          `,
           backgroundAttachment: 'fixed'
         }}
       >
-        <div className="relative z-10 max-w-[1600px] mx-auto">
+        {/* Mobile Header Spacer: Prevents content from sliding under the fixed mobile nav */}
+        {isMobile && <div className="h-16 w-full shrink-0" />}
+
+        {/* Removed the layout padding so sticky headers can hit absolute top-0 */}
+        <div className="relative z-10 w-full max-w-[1600px] mx-auto">
           <Outlet />
         </div>
       </main>
