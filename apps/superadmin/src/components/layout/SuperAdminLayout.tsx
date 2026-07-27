@@ -48,44 +48,6 @@ export default function SuperAdminLayout() {
   return (
     <div className="flex flex-col h-screen bg-slate-950 font-sans selection:bg-indigo-500/30">
       
-<<<<<<< HEAD
-      {/* Brand Header */}
-      <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
-        <Terminal className="w-6 h-6 text-indigo-500 mr-3" />
-        <span className="font-extrabold text-white tracking-tight uppercase text-lg">AuthEntry OS</span>
-      </div>
-
-      {/* Navigation Links */}
-      <div className="flex-1 overflow-y-auto py-6 px-4 space-y-8 scrollbar-thin scrollbar-thumb-slate-800">
-        {navGroups.map((group, idx) => (
-          <div key={idx}>
-            <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-3 px-3">
-              {group.label}
-            </h3>
-            <div className="space-y-1">
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.name}
-                  to={item.path}
-                  onClick={() => setIsMobileMenuOpen(false)}
-                  className={({ isActive }) => `
-                    flex items-center px-3 py-2.5 rounded-lg text-sm font-medium transition-all group
-                    ${isActive 
-                      ? 'bg-indigo-500/10 text-indigo-400 font-bold' 
-                      : 'hover:bg-slate-900 hover:text-white'}
-                  `}
-                >
-                  <item.icon className="w-5 h-5 mr-3 opacity-70 group-hover:opacity-100 transition-opacity" />
-                  {item.name}
-                  {item.placeholder && (
-                     <span className="ml-auto text-[9px] font-bold bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded-md uppercase tracking-wider">
-                       Soon
-                     </span>
-                  )}
-                </NavLink>
-              ))}
-            </div>
-=======
       {/* 1. TOP NAVBAR - Always visible */}
       <header className="h-16 flex items-center justify-between px-4 md:px-6 border-b border-slate-800 bg-slate-950 shrink-0 z-30 shadow-sm relative">
         <div className="flex items-center">
@@ -97,7 +59,6 @@ export default function SuperAdminLayout() {
           <div className="hidden md:block mr-3 text-right">
             <p className="text-xs font-bold text-white leading-tight">{user?.firstName} {user?.lastName}</p>
             <p className="text-[9px] text-slate-400 uppercase tracking-wider">SuperAdmin</p>
->>>>>>> 9d219aa (Super admin ui refinement!)
           </div>
           <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center text-white font-bold text-xs shrink-0">
             {user?.firstName?.charAt(0)}{user?.lastName?.charAt(0)}
@@ -118,13 +79,6 @@ export default function SuperAdminLayout() {
         {/* Subtle Background Glow */}
         <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-indigo-500/5 rounded-full blur-[100px] pointer-events-none z-0"></div>
 
-<<<<<<< HEAD
-        {/* Top Header (Mobile Only for Sidebar Toggle) */}
-        <header className="md:hidden h-16 flex items-center justify-between px-4 border-b border-slate-800 bg-slate-950/80 backdrop-blur-md z-10 shrink-0">
-          <div className="flex items-center">
-            <Terminal className="w-5 h-5 text-indigo-500 mr-2" />
-            <span className="font-extrabold text-white tracking-tight uppercase">AuthEntry OS</span>
-=======
         {/* 3. COLLAPSIBLE SIDEBAR PANEL */}
         <div 
           className={`relative bg-slate-950 border-slate-800 transition-all duration-300 ease-in-out z-20 shrink-0 h-full flex flex-col ${
@@ -165,7 +119,6 @@ export default function SuperAdminLayout() {
                 </div>
               ))}
             </div>
->>>>>>> 9d219aa (Super admin ui refinement!)
           </div>
 
           {/* 4. TRAPEZIUM TOGGLE BUTTON */}

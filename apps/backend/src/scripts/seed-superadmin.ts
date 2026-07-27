@@ -55,13 +55,9 @@ async function seedSuperAdmin() {
   } catch (error) {
     console.error('\n❌ FATAL: Failed to seed SuperAdmin\n', error);
   } finally {
-<<<<<<< HEAD
     if (redisClient.isOpen) {
       await redisClient.quit();
     }
-=======
-    // 4. Gracefully close all connections
->>>>>>> 9d219aa (Super admin ui refinement!)
     await pool.end();
     if (redisClient.isOpen) {
       await redisClient.disconnect();
