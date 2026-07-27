@@ -1,15 +1,20 @@
 import 'dotenv/config';
 import { pool } from '../db/index.js';
+import { redisClient } from '../db/redis.js';
 import { CryptoService } from '../services/crypto.service.js';
 
 async function seedSuperAdmin() {
-  const email = 'admin@karmasetu.com';
+  const email = 'admin@authentry.com';
   const password = 'rootpassword123'; // The default login password
 
   console.log(`\n⚙️  Initializing SuperAdmin Seed Protocol...`);
   console.log(`📧 Target Email: ${email}`);
 
   try {
+    if (!redisClient.isOpen) {
+      await redisClient.connect();
+    }
+
     const hash = await CryptoService.hashPassword(password);
     
     // Upsert the SuperAdmin into the global identity matrix
@@ -23,7 +28,7 @@ async function seedSuperAdmin() {
       ) VALUES (
         $1, $2, 'System', 'Administrator', 
         'Other', '+00000000000', '1970-01-01', 'English',
-        'System Initialization?', 'Karmasetu OS',
+        'System Initialization?', 'Authentry OS',
         'Clearance Level?', 'Omega',
         true
       )
@@ -41,6 +46,9 @@ async function seedSuperAdmin() {
   } catch (error) {
     console.error('\n❌ FATAL: Failed to seed SuperAdmin\n', error);
   } finally {
+    if (redisClient.isOpen) {
+      await redisClient.quit();
+    }
     await pool.end();
     process.exit(0);
   }

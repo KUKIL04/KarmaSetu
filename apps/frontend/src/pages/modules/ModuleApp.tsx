@@ -247,7 +247,7 @@ export default function ModuleApp() {
       <div className="mt-16 pb-8 text-center opacity-70 absolute bottom-0 w-full left-0">
         <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
           Powered by <br/>
-          <span style={{ color: 'var(--theme-500)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">KARMASETU</span>
+          <span style={{ color: 'var(--theme-500)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">AUTHENTRY</span>
         </p>
       </div>
     </div>

@@ -141,7 +141,7 @@ export default function AdminLayout() {
               <span className={spanTransitionClass}>Sign Out</span>
             </button>
             <div className={`mt-5 text-center overflow-hidden transition-all duration-300 ${minimized ? 'h-0 opacity-0' : 'h-auto opacity-100'}`}>
-              <p className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest">Powered by <br/><span style={{ color: 'var(--theme-500)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">KARMASETU</span></p>
+              <p className="text-[9px] font-extrabold text-slate-400 uppercase tracking-widest">Powered by <br/><span style={{ color: 'var(--theme-500)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">AUTHENTRY</span></p>
             </div>
           </div>
         )}

@@ -44,7 +44,7 @@ export default function AdminLogin() {
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl mb-6">
             <Terminal className="w-8 h-8 text-indigo-500" />
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">Karmasetu OS</h1>
+          <h1 className="text-3xl font-extrabold text-white tracking-tight">AuthEntry OS</h1>
           <p className="text-slate-400 mt-2 text-sm uppercase tracking-widest font-semibold">
             SuperAdmin Control Plane
           </p>
@@ -73,7 +73,7 @@ export default function AdminLogin() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   className="w-full bg-slate-950 border border-slate-800 text-white rounded-2xl py-4 pl-12 pr-4 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all font-medium placeholder:text-slate-600"
-                  placeholder="admin@karmasetu.com"
+                  placeholder="admin@authentry.com"
                 />
               </div>
             </div>

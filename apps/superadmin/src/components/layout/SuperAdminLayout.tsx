@@ -48,7 +48,7 @@ export default function SuperAdminLayout() {
       {/* Brand Header */}
       <div className="h-16 flex items-center px-6 border-b border-slate-800 shrink-0">
         <Terminal className="w-6 h-6 text-indigo-500 mr-3" />
-        <span className="font-extrabold text-white tracking-tight uppercase text-lg">Karmasetu OS</span>
+        <span className="font-extrabold text-white tracking-tight uppercase text-lg">AuthEntry OS</span>
       </div>
 
       {/* Navigation Links */}
@@ -141,7 +141,7 @@ export default function SuperAdminLayout() {
         <header className="md:hidden h-16 flex items-center justify-between px-4 border-b border-slate-800 bg-slate-950/80 backdrop-blur-md z-10 shrink-0">
           <div className="flex items-center">
             <Terminal className="w-5 h-5 text-indigo-500 mr-2" />
-            <span className="font-extrabold text-white tracking-tight uppercase">Karmasetu OS</span>
+            <span className="font-extrabold text-white tracking-tight uppercase">AuthEntry OS</span>
           </div>
           <button
             onClick={() => setIsMobileMenuOpen(true)}

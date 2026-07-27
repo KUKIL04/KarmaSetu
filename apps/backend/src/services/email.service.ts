@@ -45,7 +45,7 @@ export class EmailService {
 
       const info = await Telemetry.track('email', 'send_otp', async() => {
         return await transporter.sendMail({
-          from: '"Workspace Security" <security@karmasetu.com>',
+          from: '"Workspace Security" <security@authentry.com>',
           to,
           subject: 'Your Matrix Security Code',
           text: `Your verification code is: ${otp}. It expires in 10 minutes.`,
@@ -76,7 +76,7 @@ export class EmailService {
       const transporter = await this.getTransporter();
       const info = await Telemetry.track('email', 'send_invite', async() => {
         return await transporter.sendMail({
-          from: '"HR Command" <hr@karmasetu.com>',
+          from: '"HR Command" <hr@authentry.com>',
           to,
           subject: 'Invitation to Join Workspace',
           html: `
@@ -105,7 +105,7 @@ export class EmailService {
       
       const info = await Telemetry.track('email', 'send_workspace_added', async () => {
         return await transporter.sendMail({
-          from: '"HR Command" <hr@karmasetu.com>',
+          from: '"HR Command" <hr@authentry.com>',
           to,
           subject: `You have been added to ${tenantName}`,
           html: `
@@ -114,7 +114,7 @@ export class EmailService {
               <p>Your global account has been successfully linked to the <strong>${tenantName}</strong> workspace.</p>
               <p>You have been placed in the secure Waiting Room. You can log in at any time to check your module provisioning status.</p>
               <a href="${loginLink}" style="display: inline-block; padding: 12px 24px; background-color: #e49b0f; color: white; text-decoration: none; font-weight: bold; border-radius: 8px; margin: 20px 0;">Log In to Platform</a>
-              <p style="font-size: 12px; color: #64748b;">Powered by KARMASETU</p>
+              <p style="font-size: 12px; color: #64748b;">Powered by AUTHENTRY</p>
             </div>
           `
         });
@@ -131,7 +131,7 @@ export class EmailService {
       const transporter = await this.getTransporter();
       const info = await Telemetry.track('email', 'send_status_change', async() => {
         return await transporter.sendMail({
-          from: '"Workspace Admin" <admin@karmasetu.com>',
+          from: '"Workspace Admin" <admin@authentry.com>',
           to,
           subject: 'Account Status Update',
           html: `
@@ -155,7 +155,7 @@ export class EmailService {
       const transporter = await this.getTransporter();
       const info = await Telemetry.track('email', 'send_lockout_cleared', async () => {
         return await transporter.sendMail({
-          from: '"Workspace Security" <security@karmasetu.com>',
+          from: '"Workspace Security" <security@authentry.com>',
           to,
           subject: 'Account Unlocked',
           html: `
@@ -180,7 +180,7 @@ export class EmailService {
       const transporter = await this.getTransporter();
       const info = await Telemetry.track('email', 'send_force_reset', async () => {
           return await transporter.sendMail({
-          from: '"Workspace Security" <security@karmasetu.com>',
+          from: '"Workspace Security" <security@authentry.com>',
           to,
           subject: 'Mandatory Password Reset Required',
           html: `
@@ -207,7 +207,7 @@ export class EmailService {
       
       const info = await Telemetry.track('email', 'send_tenant_status', async () => {
         return await transporter.sendMail({
-          from: '"Platform Security" <security@karmasetu.com>',
+          from: '"Platform Security" <security@authentry.com>',
           to,
           subject: `URGENT: Workspace ${isFrozen ? 'Suspended' : 'Restored'}`,
           html: `
@@ -236,7 +236,7 @@ export class EmailService {
 
       const info = await Telemetry.track('email', 'send_global_blacklist', async () => {
         return await transporter.sendMail({
-          from: '"Platform Security" <security@karmasetu.com>',
+          from: '"Platform Security" <security@authentry.com>',
           to,
           subject: `URGENT: Global Identity ${action}`,
           html: `

@@ -105,18 +105,18 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
                   </div>
                   
                   <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight uppercase">
-                    {branding.name || 'KARMASETU'}
+                    {branding.name || 'AUTHENTRY'}
                   </h1>
                   <div className="h-1.5 w-12 rounded-full mt-4 shadow-sm" style={{ backgroundColor: 'var(--theme-500, #e49b0f)' }}></div>
               </div>
               
               {children}
               
-              {/* KARMASETU PLATFORM BRANDING */}
+              {/* AUTHENTRY PLATFORM BRANDING */}
               <div className="mt-10 pt-6 border-t border-slate-200/60 text-center">
                 <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
                   Powered by <br/>
-                  <span style={{ color: 'var(--theme-500, #e49b0f)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">KARMASETU</span>
+                  <span style={{ color: 'var(--theme-500, #e49b0f)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">AUTHENTRY</span>
                 </p>
               </div>
               
