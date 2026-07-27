@@ -2,9 +2,10 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useDropzone } from 'react-dropzone';
 import { InputField } from '../../components/ui/InputField';
+import { OtpActionInput } from '../../components/ui/OtpActionInput';
 import { TenantAPI } from '../../api/tenant.api';
 import { AuthAPI } from '../../api/auth.api'; 
-import { Loader2, Building2, ShieldCheck, Copy, Check, Mail, Phone, Lock, User, Globe, Palette, Calendar, ArrowRight, ArrowLeft, Briefcase, MapPin, UploadCloud, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Loader2, Building2, ShieldCheck, Copy, Check, Mail, Phone, Lock, User, Globe, Palette, Calendar, ArrowRight, ArrowLeft, Briefcase, MapPin, UploadCloud } from 'lucide-react';
 import AuthLayout from '../../components/layout/AuthLayout';
 
 export default function TenantOnboarding() {
@@ -19,24 +20,10 @@ export default function TenantOnboarding() {
     securityQ2: 'Who is your favorite player?', securityA2: '',
   });
 
-  // OTP States for Email & Phone
-  const [emailOtp, setEmailOtp] = useState('');
-  const [phoneOtp, setPhoneOtp] = useState('');
-  
   const [isEmailOtpSent, setIsEmailOtpSent] = useState(false);
   const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [isPhoneVerified, setIsPhoneVerified] = useState(false);
-  const [isVerifyingEmail, setIsVerifyingEmail] = useState(false);
-  const [isVerifyingPhone, setIsVerifyingPhone] = useState(false);
-
-  // Timers & Resend States
-  const [emailTimeLeft, setEmailTimeLeft] = useState(60);
-  const [phoneTimeLeft, setPhoneTimeLeft] = useState(60);
-  const [isResendingEmail, setIsResendingEmail] = useState(false);
-  const [isResendingPhone, setIsResendingPhone] = useState(false);
-
-  const [isGlobalIdentity, setIsGlobalIdentity] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -44,21 +31,21 @@ export default function TenantOnboarding() {
   const [successData, setSuccessData] = useState<{ tenantId: string; adminEmail: string } | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const areContactsVerified = isEmailVerified && (isPhoneVerified || isGlobalIdentity);
+  const areContactsVerified = isEmailVerified && isPhoneVerified;
 
-  // Email Timer Countdown
-  useEffect(() => {
-    if (!isEmailOtpSent || emailTimeLeft <= 0 || isEmailVerified) return;
-    const timer = setInterval(() => setEmailTimeLeft(prev => prev - 1), 1000);
-    return () => clearInterval(timer);
-  }, [isEmailOtpSent, emailTimeLeft, isEmailVerified]);
+  const stepTitles = [
+    'Corporate Identity',
+    'Legal & Location',
+    'Administrator Profile',
+    'Security Credentials'
+  ];
 
-  // Phone Timer Countdown
+  const presetColors = ['#C7923E', '#2563EB', '#059669', '#DC2626', '#7C3AED', '#475569'];
+
+  // --- NEW: Auto-scroll to top when step changes ---
   useEffect(() => {
-    if (!isPhoneOtpSent || phoneTimeLeft <= 0 || isPhoneVerified) return;
-    const timer = setInterval(() => setPhoneTimeLeft(prev => prev - 1), 1000);
-    return () => clearInterval(timer);
-  }, [isPhoneOtpSent, phoneTimeLeft, isPhoneVerified]);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [step]);
 
   // Drag and Drop Handler
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
@@ -82,7 +69,7 @@ export default function TenantOnboarding() {
     onDrop,
     accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.svg'] },
     maxFiles: 1,
-    maxSize: 5 * 1024 * 1024 
+    maxSize: 5 * 1024 * 1024 // 5MB
   });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
@@ -98,72 +85,55 @@ export default function TenantOnboarding() {
   };
 
   const handleSendOtp = async (target: string, type: 'EMAIL' | 'PHONE') => {
-    setError('');
-    try {
-      await AuthAPI.sendOtp(target, type);
-      if (type === 'EMAIL') {
-        setIsEmailOtpSent(true);
-        setEmailTimeLeft(60);
-      }
-      if (type === 'PHONE') {
-        setIsPhoneOtpSent(true);
-        setPhoneTimeLeft(60);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.error || `Failed to send ${type.toLowerCase()} code.`);
-    }
+    await AuthAPI.sendOtp(target, type);
+    if (type === 'EMAIL') setIsEmailOtpSent(true);
+    if (type === 'PHONE') setIsPhoneOtpSent(true);
   };
 
   const handleVerifyOtp = async (target: string, type: 'EMAIL' | 'PHONE', otp: string) => {
-    setError('');
-    if (type === 'EMAIL') setIsVerifyingEmail(true);
-    if (type === 'PHONE') setIsVerifyingPhone(true);
-
-    try {
-      const response = await AuthAPI.verifyOtp(target, type, otp);
-      if (response.success) {
-        if (type === 'EMAIL') {
-          setIsEmailVerified(true);
-          setEmailTimeLeft(0);
-          if (response.userExists) {
-            setIsGlobalIdentity(true);
-            setIsPhoneVerified(true); // Bypass phone req for existing global identities
-          }
-        }
-        if (type === 'PHONE') {
-          setIsPhoneVerified(true);
-          setPhoneTimeLeft(0);
-        }
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Invalid or expired code.');
-    } finally {
-      if (type === 'EMAIL') setIsVerifyingEmail(false);
-      if (type === 'PHONE') setIsVerifyingPhone(false);
+    const response = await AuthAPI.verifyOtp(target, type, otp);
+    if (response.success) {
+      if (type === 'EMAIL') setIsEmailVerified(true);
+      if (type === 'PHONE') setIsPhoneVerified(true);
+      return true;
     }
+    return false;
   };
 
-  const validateStep1 = () => {
-    if (!formData.companyName) { setError('Company Name is required.'); return false; }
+  const validateStep = () => {
+    if (step === 1 && !formData.companyName) { 
+      setError('Company Name is required.'); 
+      return false; 
+    }
+    if (step === 3 && (!formData.adminFirstName || !formData.adminLastName)) {
+      setError('Administrator Name is required.'); 
+      return false; 
+    }
+    if (step === 3 && !areContactsVerified) {
+      setError('You must verify both your Email and Mobile Number before proceeding to Security Settings.'); 
+      return false; 
+    }
     setError('');
     return true;
   };
 
   const nextStep = () => {
-    if (step === 1 && validateStep1()) setStep(2);
+    if (validateStep() && step < 4) setStep(prev => prev + 1);
   };
 
-  const prevStep = () => setStep(1);
+  const prevStep = () => {
+    if (step > 1) setStep(prev => prev - 1);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (!isGlobalIdentity && formData.adminPassword !== formData.confirmPassword) {
+    if (formData.adminPassword !== formData.confirmPassword) {
       setError('Passwords do not match.'); return;
     }
     if (!areContactsVerified) {
-      setError('You must verify your contact details before proceeding.'); return;
+      setError('You must verify both your Email and Mobile Number before proceeding.'); return;
     }
 
     setIsLoading(true);
@@ -185,7 +155,7 @@ export default function TenantOnboarding() {
             <ShieldCheck className="w-16 h-16 text-green-500 mx-auto mb-4 drop-shadow-sm" />
             <h2 className="text-2xl font-bold text-slate-700 mb-2 tracking-tight">Workspace Created!</h2>
             <p className="text-slate-500 mb-6 text-sm font-medium leading-relaxed">
-              Your organization has been successfully provisioned. Please save your Workspace ID below.
+              Your organization has been successfully provisioned. Please save your Workspace ID below. You will need it to log in.
             </p>
             
             <div className="inner-depth p-6 mb-8 text-left space-y-5 rounded-2xl">
@@ -215,18 +185,38 @@ export default function TenantOnboarding() {
 
   return (
     <AuthLayout maxWidth="max-w-7xl">
-      <form onSubmit={handleSubmit} className="flex flex-col max-h-[60vh] h-full w-full transition-all duration-300">
+      <form onSubmit={handleSubmit} className="flex flex-col w-full transition-all duration-300">
         
-        {/* --- STATIC HEADER --- */}
-        <div className="shrink-0 mb-6 text-center">
+        {/* --- DYNAMIC WIZARD HEADER & PROGRESS BAR --- */}
+        <div className="shrink-0 mb-6 text-center px-4">
           <h2 className="text-3xl font-bold text-slate-700 tracking-tight">Provision Organization</h2>
-          <div className="flex items-center justify-center space-x-2 mt-3">
-            <div className={`h-2 rounded-full transition-all duration-300 ${step === 1 ? 'w-8 bg-gamboge-500' : 'w-2 bg-slate-300'}`}></div>
-            <div className={`h-2 rounded-full transition-all duration-300 ${step === 2 ? 'w-8 bg-gamboge-500' : 'w-2 bg-slate-300'}`}></div>
+          
+          <div className="w-full max-w-md mx-auto mt-5">
+            <div className="flex items-center justify-between relative">
+              <div className="absolute left-0 top-1/2 -translate-y-1/2 w-full h-1.5 bg-slate-200 rounded-full z-0"></div>
+              <div 
+                className="absolute left-0 top-1/2 -translate-y-1/2 h-1.5 bg-gamboge-500 rounded-full z-0 transition-all duration-500 ease-out" 
+                style={{ width: `${((step - 1) / 3) * 100}%` }}
+              ></div>
+              {[1, 2, 3, 4].map(s => (
+                <div 
+                  key={s} 
+                  className={`relative z-10 w-8 h-8 flex items-center justify-center rounded-full transition-all duration-500 ease-out border-2 ${
+                    step >= s 
+                      ? 'bg-gamboge-500 border-gamboge-500 text-white shadow-md' 
+                      : 'bg-slate-100 border-slate-300 text-slate-400'
+                  }`}
+                >
+                  {step > s ? <Check className="w-4 h-4" /> : <span className="text-xs font-extrabold">{s}</span>}
+                </div>
+              ))}
+            </div>
           </div>
-          <p className="text-xs text-slate-500 mt-2 font-bold uppercase tracking-widest">
-            Step {step} of 2: {step === 1 ? 'Corporate Identity' : 'Master Administrator'}
+          
+          <p className="text-xs text-slate-500 mt-4 font-bold uppercase tracking-widest">
+            {stepTitles[step-1]}
           </p>
+
           {error && (
             <div className="mt-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-2xl text-sm text-center font-semibold animate-in fade-in slide-in-from-top-2">
               {error}
@@ -234,13 +224,18 @@ export default function TenantOnboarding() {
           )}
         </div>
 
-        {/* --- SCROLLABLE EMBOSSED BODY --- */}
-        <div className="flex-1 min-h-0 relative scroll-depth-wrapper w-full flex flex-col">
-          <div className="flex-1 overflow-y-auto p-6 sm:p-10 lg:p-12 bg-lightgray neumorphic-scrollbar">
+        {/* --- HORIZONTAL SLIDE WRAPPER --- */}
+        <div className="relative scroll-depth-wrapper w-full bg-lightgray overflow-hidden rounded-2xl">
+          <div 
+            className="flex transition-transform duration-700 ease-in-out w-full items-start"
+            style={{ transform: `translateX(-${(step - 1) * 100}%)` }}
+          >
             
-            {/* STEP 1 */}
-            {step === 1 && (
-              <div className="space-y-10 animate-in fade-in slide-in-from-right-8 duration-300">
+            {/* ======================================================== */}
+            {/* STEP 1: CORPORATE IDENTITY                               */}
+            {/* ======================================================== */}
+            <div className="w-full shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-4xl mx-auto space-y-10">
                 <div>
                   <div className="flex items-center mb-6">
                     <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><Building2 className="w-6 h-6 text-gamboge-600" /></div>
@@ -250,61 +245,88 @@ export default function TenantOnboarding() {
                     </div>
                   </div>
                   
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                  {/* Single Column Layout */}
+                  <div className="space-y-6 mb-8">
                     <InputField label="Brand / Display Name" name="companyName" value={formData.companyName} onChange={handleChange} required icon={<Building2 />} />
                     <InputField label="Custom Domain (Optional)" name="customDomain" placeholder="e.g. app.yourcompany.com" value={formData.customDomain} onChange={handleChange} icon={<Globe />} />
                   </div>
                   
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Single Column for Logo & Palette */}
+                  <div className="space-y-8">
+                    {/* Logo Upload */}
                     <div>
                       <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
                         Corporate Logo
                       </label>
                       <div 
                         {...getRootProps()} 
-                        className={`inner-depth px-6 py-4 rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 min-h-[108px] ${
+                        className={`inner-depth px-6 py-8 rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 min-h-[140px] ${
                           isDragActive ? 'border-gamboge-500 bg-gamboge-50/50' : 'border-transparent hover:bg-slate-100'
                         }`}
                       >
                         <input {...getInputProps()} />
-                        
                         {isUploading ? (
-                          <Loader2 className="w-6 h-6 text-gamboge-500 animate-spin mb-2" />
+                          <Loader2 className="w-8 h-8 text-gamboge-500 animate-spin mb-3" />
                         ) : formData.logoUrl ? (
                           <div className="relative group">
                             <img 
                               src={formData.logoUrl.startsWith('http') ? formData.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${formData.logoUrl}`} 
                               alt="Logo Preview" 
-                              className="h-12 object-contain mb-1 rounded-lg"
+                              className="h-16 object-contain mb-2 rounded-lg"
                             />
                             <div className="absolute inset-0 bg-slate-900/50 rounded-lg opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                              <span className="text-white text-[10px] font-bold uppercase tracking-widest">Replace</span>
+                              <span className="text-white text-xs font-bold uppercase tracking-widest">Replace</span>
                             </div>
                           </div>
                         ) : (
-                          <UploadCloud className={`w-8 h-8 mb-2 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
+                          <UploadCloud className={`w-10 h-10 mb-3 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
                         )}
-                        
-                        <p className="text-xs font-bold text-slate-700">
-                          {isDragActive ? 'Drop image here' : formData.logoUrl ? 'Update Logo' : 'Drag & Drop Logo'}
+                        <p className="text-sm font-bold text-slate-700">
+                          {isDragActive ? 'Drop image here' : formData.logoUrl ? 'Update Organization Logo' : 'Drag & Drop Logo or Click to Browse'}
                         </p>
                       </div>
                     </div>
+
+                    {/* Creative Brand Palette Row */}
                     <div>
-                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Brand Theme Color</label>
-                      <div className="flex space-x-3 group relative">
-                        <div className="absolute left-4 top-2.5 bg-lightgray rounded-lg z-10 pointer-events-none">
-                           <Palette className="w-5 h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" />
+                        <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Brand Theme Color</label>
+                        <div className="flex space-x-3 items-center group relative">
+                            <div className="absolute left-4 top-1/2 -translate-y-1/2 bg-lightgray rounded-lg z-10 pointer-events-none">
+                            <Palette className="w-5 h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" />
+                            </div>
+                            <input type="color" name="themeColor" value={formData.themeColor} onChange={handleChange} className="h-[52px] w-16 rounded-2xl cursor-pointer embossed-input p-1.5 pl-8 shrink-0" />
+                            <input type="text" name="themeColor" value={formData.themeColor} onChange={handleChange} className="w-28 sm:w-32 h-[52px] min-w-0 embossed-input px-4 rounded-2xl text-sm font-bold text-slate-700 uppercase tracking-widest outline-none shrink-0" />
+                            
+                            <div className="flex flex-1 items-center justify-end space-x-2 overflow-hidden pl-2 h-[52px]">
+                            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap shrink-0 mr-1 hidden sm:inline">
+                                Presets:
+                            </span>
+                            {['#C7923E', '#2563EB', '#059669', '#DC2626', '#7C3AED'].map(color => (
+                                <button
+                                key={color}
+                                type="button"
+                                onClick={() => setFormData({ ...formData, themeColor: color })}
+                                className={`w-8 h-8 shrink-0 rounded-full shadow-inner transition-all duration-200 ${
+                                    formData.themeColor.toUpperCase() === color 
+                                    ? 'scale-[0.8] ring-2 ring-slate-400 ring-offset-2 opacity-100' 
+                                    : 'scale-100 opacity-60 hover:opacity-100'
+                                }`}
+                                style={{ backgroundColor: color }}
+                                />
+                            ))}
+                            </div>
                         </div>
-                        <input type="color" name="themeColor" value={formData.themeColor} onChange={handleChange} className="h-[52px] w-16 rounded-2xl cursor-pointer embossed-input p-1.5 pl-8 shrink-0" />
-                        <input type="text" name="themeColor" value={formData.themeColor} onChange={handleChange} className="flex-1 min-w-0 embossed-input px-4 rounded-2xl text-sm font-bold text-slate-700 uppercase tracking-widest outline-none" />
-                      </div>
+                        </div>
                     </div>
-                  </div>
                 </div>
+              </div>
+            </div>
 
-                <hr className="border-slate-300/50" />
-
+            {/* ======================================================== */}
+            {/* STEP 2: LEGAL & LOCATION                                 */}
+            {/* ======================================================== */}
+            <div className="w-full shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-5xl mx-auto space-y-10">
                 <div>
                   <div className="flex items-center mb-6">
                     <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><Briefcase className="w-6 h-6 text-gamboge-600" /></div>
@@ -363,221 +385,99 @@ export default function TenantOnboarding() {
                   </div>
                 </div>
               </div>
-            )}
+            </div>
 
-            {/* STEP 2 */}
-            {step === 2 && (
-              <div className="space-y-10 animate-in fade-in slide-in-from-right-8 duration-300">
-                <div className="flex items-center mb-6">
+            {/* ======================================================== */}
+            {/* STEP 3: ADMINISTRATOR PROFILE & CONTACTS                 */}
+            {/* ======================================================== */}
+            <div className="w-full shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-5xl mx-auto space-y-10">
+                <div className="flex items-center mb-4">
                   <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><User className="w-6 h-6 text-gamboge-600" /></div>
                   <div>
-                    <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Master Administrator</h3>
-                    <p className="text-sm text-slate-500 font-medium">Configure the root security account for the workspace.</p>
+                    <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Administrator Identity</h3>
+                    <p className="text-sm text-slate-500 font-medium">Personal profile and secure contact verification.</p>
                   </div>
                 </div>
-
-                {isGlobalIdentity && (
-                  <div className="bg-gamboge-50 border border-gamboge-200 p-4 rounded-2xl flex items-start">
-                    <ShieldCheck className="w-6 h-6 text-gamboge-600 mr-3 shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="font-bold text-slate-800">Global Identity Recognized</h4>
-                      <p className="text-sm text-slate-600 mt-1">We found an existing account associated with this email. Please enter your master password to verify your identity and attach this new workspace to your account.</p>
-                    </div>
-                  </div>
-                )}
                 
-                {!isGlobalIdentity && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-                    <InputField label="First Name" name="adminFirstName" value={formData.adminFirstName} onChange={handleChange} required />
-                    <InputField label="Middle Name (Optional)" name="adminMiddleName" value={formData.adminMiddleName} onChange={handleChange} />
-                    <InputField label="Last Name" name="adminLastName" value={formData.adminLastName} onChange={handleChange} required />
-                    <InputField asSelect label="Sex" name="adminGender" value={formData.adminGender} onChange={handleChange} required>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Other">Other</option>
-                    </InputField>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-6 gap-y-8">
+                  <InputField label="First Name" name="adminFirstName" value={formData.adminFirstName} onChange={handleChange} required />
+                  <InputField label="Middle Name (Optional)" name="adminMiddleName" value={formData.adminMiddleName} onChange={handleChange} />
+                  <InputField label="Last Name" name="adminLastName" value={formData.adminLastName} onChange={handleChange} required />
+
+                  <InputField asSelect label="Sex" name="adminGender" value={formData.adminGender} onChange={handleChange} required>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </InputField>
+                  <InputField label="Date Of Birth" type="date" name="adminDob" value={formData.adminDob} onChange={handleChange} required icon={<Calendar />} />
+                  <InputField asSelect label="Mother Tongue" name="adminMotherTongue" value={formData.adminMotherTongue} onChange={handleChange} required>
+                    <option value="English">English</option>
+                    <option value="Hindi">Hindi</option>
+                    <option value="Assamese">Assamese</option>
+                  </InputField>
+
+                  <div className="lg:col-span-1">
+                    <InputField label="E-mail" type="email" name="adminEmail" value={formData.adminEmail} onChange={handleChange} required disabled={isEmailOtpSent || isEmailVerified} icon={<Mail />} className={isEmailOtpSent || isEmailVerified ? "opacity-70 cursor-not-allowed" : ""} />
                   </div>
-                )}
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-6 p-6 border border-slate-300/50 rounded-3xl bg-lightgray/30 shadow-inner">
-                  
-                  {/* EMAIL VERIFICATION BLOCK WITH TIMER & OTP INPUT */}
-                  <div className="space-y-4">
-                    <InputField label="E-mail" type="email" name="adminEmail" value={formData.adminEmail} onChange={handleChange} required disabled={isEmailVerified} icon={<Mail />} className={isEmailVerified ? "opacity-70 cursor-not-allowed" : ""} />
-                    
-                    <div className="p-4 border border-slate-300/50 rounded-2xl bg-lightgray/50">
-                      {!isEmailVerified ? (
-                        <>
-                          <div className="flex gap-3">
-                            <div className="relative flex-1">
-                              <KeyRound className="w-4 h-4 absolute left-4 top-3.5 text-slate-400" />
-                              <input
-                                type="text"
-                                maxLength={6}
-                                placeholder={!isEmailOtpSent ? "Click send code first" : "Enter 6-digit code"}
-                                value={emailOtp}
-                                onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, ''))}
-                                disabled={!isEmailOtpSent}
-                                className="embossed-input w-full pl-10 pr-4 py-3 rounded-xl text-sm font-bold text-slate-700 placeholder-slate-400 outline-none disabled:opacity-50"
-                              />
-                            </div>
-                            
-                            {!isEmailOtpSent ? (
-                              <button
-                                type="button"
-                                onClick={() => handleSendOtp(formData.adminEmail, 'EMAIL')}
-                                disabled={!formData.adminEmail}
-                                className="shrink-0 bg-gamboge-600 hover:bg-gamboge-500 text-white font-bold py-3 px-6 rounded-xl text-xs uppercase tracking-widest transition-colors flex items-center justify-center disabled:opacity-50"
-                              >
-                                Send Code
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleVerifyOtp(formData.adminEmail, 'EMAIL', emailOtp)}
-                                disabled={emailOtp.length < 4 || isVerifyingEmail}
-                                className="shrink-0 bg-gamboge-600 hover:bg-gamboge-500 text-white font-bold py-3 px-6 rounded-xl text-xs uppercase tracking-widest transition-colors flex items-center justify-center disabled:opacity-50"
-                              >
-                                {isVerifyingEmail ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify'}
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Email Resend Timer Logic */}
-                          {isEmailOtpSent && (
-                            <div className="mt-2 pr-1 text-right">
-                              {emailTimeLeft > 0 ? (
-                                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-                                  Resend in 00:{emailTimeLeft.toString().padStart(2, '0')}
-                                </span>
-                              ) : (
-                                <button 
-                                  type="button" 
-                                  onClick={() => handleSendOtp(formData.adminEmail, 'EMAIL')} 
-                                  disabled={isResendingEmail}
-                                  className="text-[11px] font-bold text-gamboge-600 hover:text-gamboge-700 uppercase tracking-widest transition-colors disabled:opacity-50"
-                                >
-                                  {isResendingEmail ? 'Sending...' : 'Resend Code'}
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      ) : (
-                        <div className="flex items-center justify-center text-xs font-bold text-green-600 bg-green-50 px-4 py-3 rounded-xl border border-green-200 uppercase tracking-widest">
-                          <CheckCircle2 className="w-4 h-4 mr-2" /> Email Verified
-                        </div>
-                      )}
+                  <div className="lg:col-span-2 flex items-end pb-1">
+                    <div className="w-full">
+                      <OtpActionInput label="Email Verification" targetValue={formData.adminEmail} onSendOtp={(target) => handleSendOtp(target, 'EMAIL')} onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'EMAIL', otp)} required />
                     </div>
                   </div>
-                  
-                  {/* PHONE VERIFICATION BLOCK WITH TIMER & OTP INPUT */}
-                  {!isGlobalIdentity && (
-                    <div className="space-y-4">
-                      <InputField label="Mobile No." name="adminMobile" value={formData.adminMobile} onChange={handleChange} required disabled={isPhoneVerified} icon={<Phone />} className={isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} />
-                      
-                      <div className="p-4 border border-slate-300/50 rounded-2xl bg-lightgray/50">
-                        {!isPhoneVerified ? (
-                          <>
-                            <div className="flex gap-3">
-                              <div className="relative flex-1">
-                                <KeyRound className="w-4 h-4 absolute left-4 top-3.5 text-slate-400" />
-                                <input
-                                  type="text"
-                                  maxLength={6}
-                                  placeholder={!isPhoneOtpSent ? "Click send code first" : "Enter 6-digit code"}
-                                  value={phoneOtp}
-                                  onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, ''))}
-                                  disabled={!isPhoneOtpSent}
-                                  className="embossed-input w-full pl-10 pr-4 py-3 rounded-xl text-sm font-bold text-slate-700 placeholder-slate-400 outline-none disabled:opacity-50"
-                                />
-                              </div>
-                              
-                              {!isPhoneOtpSent ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSendOtp(formData.adminMobile, 'PHONE')}
-                                  disabled={!formData.adminMobile}
-                                  className="shrink-0 bg-gamboge-600 hover:bg-gamboge-500 text-white font-bold py-3 px-6 rounded-xl text-xs uppercase tracking-widest transition-colors flex items-center justify-center disabled:opacity-50"
-                                >
-                                  Send Code
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleVerifyOtp(formData.adminMobile, 'PHONE', phoneOtp)}
-                                  disabled={phoneOtp.length < 4 || isVerifyingPhone}
-                                  className="shrink-0 bg-gamboge-600 hover:bg-gamboge-500 text-white font-bold py-3 px-6 rounded-xl text-xs uppercase tracking-widest transition-colors flex items-center justify-center disabled:opacity-50"
-                                >
-                                  {isVerifyingPhone ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify'}
-                                </button>
-                              )}
-                            </div>
 
-                            {/* Phone Resend Timer Logic */}
-                            {isPhoneOtpSent && (
-                              <div className="mt-2 pr-1 text-right">
-                                {phoneTimeLeft > 0 ? (
-                                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">
-                                    Resend in 00:{phoneTimeLeft.toString().padStart(2, '0')}
-                                  </span>
-                                ) : (
-                                  <button 
-                                    type="button" 
-                                    onClick={() => handleSendOtp(formData.adminMobile, 'PHONE')} 
-                                    disabled={isResendingPhone}
-                                    className="text-[11px] font-bold text-gamboge-600 hover:text-gamboge-700 uppercase tracking-widest transition-colors disabled:opacity-50"
-                                  >
-                                    {isResendingPhone ? 'Sending...' : 'Resend Code'}
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <div className="flex items-center justify-center text-xs font-bold text-green-600 bg-green-50 px-4 py-3 rounded-xl border border-green-200 uppercase tracking-widest">
-                            <CheckCircle2 className="w-4 h-4 mr-2" /> Mobile Verified
-                          </div>
-                        )}
-                      </div>
+                  <div className="lg:col-span-1">
+                    <InputField label="Mobile No." name="adminMobile" value={formData.adminMobile} onChange={handleChange} required disabled={isPhoneOtpSent || isPhoneVerified} icon={<Phone />} className={isPhoneOtpSent || isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} />
+                  </div>
+                  <div className="lg:col-span-2 flex items-end pb-1">
+                    <div className="w-full">
+                      <OtpActionInput label="Mobile Verification" targetValue={formData.adminMobile} onSendOtp={(target) => handleSendOtp(target, 'PHONE')} onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'PHONE', otp)} required />
                     </div>
-                  )}
+                  </div>
                 </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
-                  {!isGlobalIdentity && <InputField label="Date Of Birth" type="date" name="adminDob" value={formData.adminDob} onChange={handleChange} required icon={<Calendar />} />}
-                  <InputField label="Master Password" type="password" name="adminPassword" placeholder={!isEmailVerified ? "Verify email to unlock" : "••••••••"} value={formData.adminPassword} onChange={handleChange} required disabled={!isEmailVerified} icon={<Lock />} />
-                  {!isGlobalIdentity && <InputField label="Confirm Password" type="password" name="confirmPassword" placeholder={!areContactsVerified ? "Verify contacts to unlock" : "••••••••"} value={formData.confirmPassword} onChange={handleChange} required disabled={!areContactsVerified} icon={<Lock />} />}
-                </div>
-
-                {!isGlobalIdentity && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    <InputField asSelect label="Mother Tongue" name="adminMotherTongue" value={formData.adminMotherTongue} onChange={handleChange} required>
-                      <option value="English">English</option>
-                      <option value="Hindi">Hindi</option>
-                      <option value="Assamese">Assamese</option>
-                    </InputField>
-                    <div className="space-y-3">
-                      <InputField asSelect label="Security Question 1" name="securityQ1" value={formData.securityQ1} onChange={handleChange} required>
-                        <option value="What is your pets name?">What is your pets name?</option>
-                      </InputField>
-                      <InputField label="Answer" name="securityA1" value={formData.securityA1} onChange={handleChange} required />
-                    </div>
-                    <div className="space-y-3">
-                      <InputField asSelect label="Security Question 2" name="securityQ2" value={formData.securityQ2} onChange={handleChange} required>
-                        <option value="Who is your favorite player?">Who is your favorite player?</option>
-                      </InputField>
-                      <InputField label="Answer" name="securityA2" value={formData.securityA2} onChange={handleChange} required />
-                    </div>
-                  </div>
-                )}
               </div>
-            )}
+            </div>
+
+            {/* ======================================================== */}
+            {/* STEP 4: SECURITY CREDENTIALS                             */}
+            {/* ======================================================== */}
+            <div className="w-full shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-5xl mx-auto space-y-10">
+                <div className="flex items-center mb-4">
+                  <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><Lock className="w-6 h-6 text-gamboge-600" /></div>
+                  <div>
+                    <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Security Credentials</h3>
+                    <p className="text-sm text-slate-500 font-medium">Finalize the root access matrix and recovery questions.</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-x-6 gap-y-8">
+                  <InputField label="Password" type="password" name="adminPassword" placeholder="••••••••" value={formData.adminPassword} onChange={handleChange} required icon={<Lock />} />
+                  <InputField label="Confirm Password" type="password" name="confirmPassword" placeholder="••••••••" value={formData.confirmPassword} onChange={handleChange} required icon={<Lock />} />
+                  <div className="hidden lg:block"></div> {/* Spacer */}
+
+                  <div className="lg:col-span-2">
+                    <InputField asSelect label="Security Question 1" name="securityQ1" value={formData.securityQ1} onChange={handleChange} required>
+                      <option value="What is your pets name?">What is your pets name?</option>
+                    </InputField>
+                  </div>
+                  <InputField label="Answer" name="securityA1" value={formData.securityA1} onChange={handleChange} required />
+                  
+                  <div className="lg:col-span-2">
+                    <InputField asSelect label="Security Question 2" name="securityQ2" value={formData.securityQ2} onChange={handleChange} required>
+                      <option value="Who is your favorite player?">Who is your favorite player?</option>
+                    </InputField>
+                  </div>
+                  <InputField label="Answer" name="securityA2" value={formData.securityA2} onChange={handleChange} required />
+                </div>
+              </div>
+            </div>
+
           </div>
         </div>
 
-        {/* --- STATIC STICKY FOOTER --- */}
-        <div className="shrink-0 pt-6 mt-2 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 bg-transparent relative z-10">
+        {/* --- DYNAMIC FOOTER --- */}
+        <div className="shrink-0 pt-6 mt-2 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 bg-transparent relative z-10 px-4">
           
           {step === 1 ? (
              <Link to="/login" className="text-xs font-bold text-slate-500 hover:text-slate-800 uppercase tracking-widest transition-colors w-full sm:w-auto text-center py-2">
@@ -590,15 +490,15 @@ export default function TenantOnboarding() {
              </button>
           )}
           
-          {step === 1 ? (
+          {step === 4 ? (
+             <button type="submit" disabled={isLoading} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
+                {isLoading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <ShieldCheck className="w-5 h-5 mr-2" />}
+                <span>Provision Organization</span>
+             </button>
+          ) : (
              <button type="button" onClick={nextStep} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest">
                 <span>Next Phase</span>
                 <ArrowRight className="w-5 h-5 ml-2" />
-             </button>
-          ) : (
-             <button type="submit" disabled={isLoading || !areContactsVerified} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
-                {isLoading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <ShieldCheck className="w-5 h-5 mr-2" />}
-                <span>Provision Organization</span>
              </button>
           )}
 

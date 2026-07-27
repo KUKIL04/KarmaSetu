@@ -1,12 +1,18 @@
+// apps/superadmin/src/pages/tenants/TenantList.tsx
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { SuperAdminAPI } from '../../api/superadmin.api';
-import { Building2, Search, Activity, ShieldAlert, CheckCircle2, ChevronRight, Loader2 } from 'lucide-react';
+import type { TenantStatus } from '@idp/shared';
+import { 
+  Building2, Search, Activity, ShieldAlert, 
+  CheckCircle2, ChevronRight, Loader2, Clock 
+} from 'lucide-react';
 
 export default function TenantList() {
   const [tenants, setTenants] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [activeTab, setActiveTab] = useState<'ALL' | TenantStatus>('ALL');
 
   useEffect(() => {
     const fetchTenants = async () => {
@@ -22,35 +28,65 @@ export default function TenantList() {
     fetchTenants();
   }, []);
 
-  const filteredTenants = tenants.filter(t => 
-    t.company_name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    (t.custom_domain && t.custom_domain.toLowerCase().includes(searchTerm.toLowerCase()))
-  );
+  const filteredTenants = tenants.filter(t => {
+    const matchesSearch = t.company_name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+      (t.custom_domain && t.custom_domain.toLowerCase().includes(searchTerm.toLowerCase()));
+    
+    if (activeTab === 'ALL') return matchesSearch;
+    return matchesSearch && t.status === activeTab;
+  });
+
+  const getStatusBadge = (status: TenantStatus) => {
+    switch (status) {
+      case 'ACTIVE':
+        return <span className="inline-flex items-center text-xs font-bold text-emerald-400 uppercase tracking-wider"><CheckCircle2 className="w-4 h-4 mr-1.5" /> Active</span>;
+      case 'FROZEN':
+        return <span className="inline-flex items-center text-xs font-bold text-red-400 uppercase tracking-wider"><ShieldAlert className="w-4 h-4 mr-1.5" /> Frozen</span>;
+      case 'PENDING_APPROVAL':
+        return <span className="inline-flex items-center text-xs font-bold text-amber-400 uppercase tracking-wider"><Clock className="w-4 h-4 mr-1.5" /> Pending</span>;
+      default:
+        return <span className="text-xs text-slate-500">{status}</span>;
+    }
+  };
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
-      
       {/* Header & Search */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-slate-800 pb-6">
         <div>
           <h1 className="text-3xl font-extrabold text-white tracking-tight">Tenant Fleet</h1>
           <p className="text-slate-400 mt-2 text-sm font-medium">
-            Manage corporate workspaces, billing tiers, and operational status.
+            Manage corporate workspaces, billing tiers, and operational statuses.
           </p>
         </div>
         
         <div className="relative w-full md:w-96">
-          <div className="absolute left-4 top-1/2 -translate-y-1/2">
-            <Search className="w-5 h-5 text-slate-500" />
-          </div>
+          <Search className="w-5 h-5 text-slate-500 absolute left-4 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             placeholder="Search organizations or domains..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-800 text-white rounded-2xl py-3 pl-12 pr-4 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all text-sm placeholder:text-slate-600"
+            className="w-full bg-slate-900 border border-slate-800 text-white rounded-2xl py-3 pl-12 pr-4 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 text-sm"
           />
         </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex space-x-2 border-b border-slate-800 pb-1">
+        {(['ALL', 'ACTIVE', 'FROZEN', 'PENDING_APPROVAL'] as const).map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab)}
+            className={`px-4 py-2 text-xs font-bold uppercase tracking-widest rounded-xl transition-all ${
+              activeTab === tab 
+                ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30' 
+                : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900'
+            }`}
+          >
+            {tab.replace('_', ' ')}
+          </button>
+        ))}
       </div>
 
       {/* Data Table */}
@@ -76,7 +112,7 @@ export default function TenantList() {
                 {filteredTenants.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-12 text-center text-slate-500 text-sm font-medium">
-                      No workspaces match your query.
+                      No workspaces found.
                     </td>
                   </tr>
                 ) : (
@@ -84,13 +120,12 @@ export default function TenantList() {
                     <tr key={tenant.id} className="border-b border-slate-800/50 hover:bg-slate-800/20 transition-colors group">
                       <td className="py-4 px-6">
                         <div className="flex items-center">
-                          <div className="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center mr-4 shrink-0 group-hover:border-indigo-500/50 transition-colors">
+                          <div className="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center mr-4 shrink-0">
                             <Building2 className="w-5 h-5 text-indigo-400" />
                           </div>
                           <div>
                             <div className="font-bold text-white text-sm">{tenant.company_name}</div>
                             <div className="text-xs text-slate-500 mt-0.5">{tenant.custom_domain || 'No custom domain'}</div>
-                            <div className="text-[9px] text-slate-600 font-mono mt-1 uppercase">ID: {tenant.id.split('-')[0]}</div>
                           </div>
                         </div>
                       </td>
@@ -102,36 +137,27 @@ export default function TenantList() {
                       </td>
 
                       <td className="py-4 px-6">
-                        <div className="flex flex-col space-y-1.5">
-                          <div className="flex items-center text-xs font-medium text-slate-400">
-                            <Activity className="w-3.5 h-3.5 mr-2 text-blue-400" />
-                            {tenant.mau_count || 0} Active
+                        <div className="flex flex-col space-y-1">
+                          <div className="text-xs font-medium text-slate-400">
+                            <Activity className="w-3.5 h-3.5 inline mr-1 text-blue-400" />
+                            {tenant.mau_count || 0} MAU
                           </div>
-                          <div className="flex items-center text-xs font-medium text-slate-400">
-                            <Activity className="w-3.5 h-3.5 mr-2 text-emerald-400" />
+                          <div className="text-xs font-medium text-slate-400">
+                            <Activity className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
                             {tenant.api_request_count || 0} Calls
                           </div>
                         </div>
                       </td>
 
                       <td className="py-4 px-6">
-                        {tenant.status === 'ACTIVE' ? (
-                          <div className="flex items-center text-xs font-bold text-emerald-400 uppercase tracking-wider">
-                            <CheckCircle2 className="w-4 h-4 mr-1.5" /> Active
-                          </div>
-                        ) : (
-                          <div className="flex items-center text-xs font-bold text-red-400 uppercase tracking-wider">
-                            <ShieldAlert className="w-4 h-4 mr-1.5" /> Frozen
-                          </div>
-                        )}
+                        {getStatusBadge(tenant.status)}
                       </td>
 
                       <td className="py-4 px-6 text-right">
-                        {/* Pass the tenant object in state so the details page doesn't need to refetch immediately */}
                         <Link 
                           to={`/tenants/${tenant.id}`} 
                           state={{ tenant }}
-                          className="inline-flex items-center justify-center p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-white hover:bg-indigo-600 hover:border-indigo-500 transition-all group-hover:shadow-[0_0_15px_rgba(79,70,229,0.3)]"
+                          className="inline-flex items-center justify-center p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-white hover:bg-indigo-600 transition-all"
                         >
                           <ChevronRight className="w-5 h-5" />
                         </Link>

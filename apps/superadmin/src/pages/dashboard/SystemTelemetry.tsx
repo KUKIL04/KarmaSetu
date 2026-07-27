@@ -53,7 +53,7 @@ export default function SystemTelemetry() {
         <button 
           onClick={handleFlush}
           disabled={isFlushing}
-          className="flex items-center text-xs font-bold text-red-400 hover:text-white uppercase tracking-widest bg-red-950/30 hover:bg-red-900 border border-red-900/50 hover:border-red-500 px-4 py-2 rounded-xl transition-all disabled:opacity-50"
+          className="flex items-center text-xs font-bold text-red-600 hover:text-white uppercase tracking-widest bg-red-800/30 hover:bg-red-900 border border-red-900/50 hover:border-red-500 px-4 py-2 rounded-xl transition-all disabled:opacity-50"
         >
           {isFlushing ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Trash2 className="w-4 h-4 mr-2" />}
           Flush Buffer
@@ -61,7 +61,7 @@ export default function SystemTelemetry() {
       </div>
 
       {/* Terminal View for Slow Queries */}
-      <div className="bg-[#0D1117] border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col">
+      <div className="bg-[#3f3c37] border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col">
         <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center">
           <Terminal className="w-4 h-4 text-slate-500 mr-2" />
           <span className="text-xs font-mono text-slate-400 uppercase tracking-widest">telemetry:db:slow_queries (Buffer Limit: 50)</span>
@@ -81,17 +81,17 @@ export default function SystemTelemetry() {
           <div className="overflow-x-auto p-4">
             <div className="space-y-3">
               {slowQueries.map((log, index) => (
-                <div key={index} className="bg-slate-900/50 border border-slate-800/50 rounded-xl p-4 font-mono text-sm relative group">
+                <div key={index} className="bg-slate-900/30 border border-slate-800/50 rounded-xl p-4 font-mono text-sm relative group">
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                    <div className="flex-1 break-all text-emerald-400/90 leading-relaxed">
+                    <div className="flex-1 break-all text-[#6ad08c] leading-relaxed">
                       {log.query}
                     </div>
                     <div className="shrink-0 flex flex-col items-end gap-2">
-                      <div className="flex items-center text-amber-500 bg-amber-950/30 border border-amber-900/50 px-2.5 py-1 rounded-md text-xs font-bold">
+                      <div className="flex items-center text-amber-200 bg-amber-950/30 border border-amber-900/50 px-2.5 py-1 rounded-md text-xs font-bold">
                         <Clock className="w-3 h-3 mr-1.5" />
                         {log.durationMs}ms
                       </div>
-                      <div className="text-[10px] text-slate-600">
+                      <div className="text-[11px] text-slate-200">
                         {new Date(log.timestamp).toLocaleString()}
                       </div>
                     </div>

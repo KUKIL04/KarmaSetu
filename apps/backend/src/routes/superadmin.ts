@@ -1,22 +1,21 @@
+// apps/backend/src/routes/superadmin.ts
 import { Router } from 'express';
 import { SuperAdminController } from '../controllers/superadmin.controller.js';
+import { PlatformController } from '../controllers/platform.controller.js';
 import { requireAuth, requireSuperAdmin } from '../middlewares/auth.js';
 
 const router: Router = Router();
 
-// Apply BOTH middlewares to all routes in this file
 router.use(requireAuth);
 router.use(requireSuperAdmin);
 
-// Analytics & Dashboards
-router.get('/stats', SuperAdminController.getPlatformStats);
+// Analytics & Telemetry (Routed to new Platform Controller)
+router.get('/stats', PlatformController.getPlatformStats);
+router.get('/telemetry', PlatformController.getSystemTelemetry);
+router.post('/telemetry/flush', PlatformController.flushTelemetry);
 
 // Audits
 router.get('/audits', SuperAdminController.getAuditLogs);
-
-// Telemetry
-router.get('/telemetry', SuperAdminController.getSystemTelemetry);
-router.post('/telemetry/flush', SuperAdminController.flushTelemetry);
 
 // Tenant Management
 router.get('/tenants', SuperAdminController.listTenants);

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { InputField } from '../../components/ui/InputField';
 import { OtpActionInput } from '../../components/ui/OtpActionInput';
 import { AuthAPI } from '../../api/auth.api';
-import { AlertCircle, Loader2, ShieldCheck, ArrowLeft, Mail, Lock, Phone, Calendar } from 'lucide-react';
+import { AlertCircle, Loader2, ShieldCheck, ArrowLeft, ArrowRight, Mail, Lock, Phone, Calendar, User, Check, X } from 'lucide-react';
 import AuthLayout from '../../components/layout/AuthLayout';
 
 export default function Register() {
@@ -11,6 +11,7 @@ export default function Register() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token');
 
+  const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     firstName: '', middleName: '', lastName: '', gender: 'Male', mobileNo: '',
     dateOfBirth: '', alternateEmail: '', password: '', confirmPassword: '',
@@ -26,12 +27,31 @@ export default function Register() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const stepTitles = [
+    'Identity Profile',
+    'Account Security'
+  ];
+
+  // Password Strength Logic
+  const pwd = formData.password;
+  const passwordCriteria = [
+    { label: 'At least 8 characters', met: pwd.length >= 8 },
+    { label: 'Contains a number', met: /\d/.test(pwd) },
+    { label: 'Contains a special character', met: /[!@#$%^&*(),.?":{}|<>]/.test(pwd) },
+    { label: 'Contains an uppercase letter', met: /[A-Z]/.test(pwd) }
+  ];
+
   useEffect(() => {
     if (!token) { setIsTokenValid(false); return; }
     AuthAPI.verifyInvite(token)
       .then((res) => { setLockedEmail(res.email); setIsTokenValid(true); })
       .catch(() => setIsTokenValid(false));
   }, [token]);
+
+  // Auto-scroll to top when step changes
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [step]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => 
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -50,11 +70,38 @@ export default function Register() {
     return false;
   };
 
+  const validateStep = () => {
+    if (step === 1) {
+      if (!formData.firstName || !formData.lastName) {
+        setError('First and Last Name are required.'); 
+        return false;
+      }
+      // Note: Phone verification check is removed from here since it's now in Step 2
+    }
+    setError('');
+    return true;
+  };
+
+  const nextStep = () => {
+    if (validateStep() && step < 2) setStep(prev => prev + 1);
+  };
+
+  const prevStep = () => {
+    if (step > 1) setStep(prev => prev - 1);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (formData.password !== formData.confirmPassword) { setError('Passwords do not match'); return; }
-    if (!isPhoneVerified) { setError('Please verify your Mobile Number.'); return; }
+
+    if (formData.password !== formData.confirmPassword) { 
+      setError('Passwords do not match'); 
+      return; 
+    }
+    if (!isPhoneVerified) { 
+      setError('Please verify your Mobile Number.'); 
+      return; 
+    }
     
     setIsLoading(true);
     try {
@@ -83,100 +130,219 @@ export default function Register() {
 
   return (
     <AuthLayout maxWidth="max-w-5xl">
-      {/* Flex container enforcing the max height */}
-      <form onSubmit={handleSubmit} className="flex flex-col max-h-[60vh] h-full w-full">
+      <form onSubmit={handleSubmit} className="flex flex-col w-full transition-all duration-300">
         
-        {/* --- STATIC HEADER --- */}
-        <div className="shrink-0 mb-6 text-center">
-            <h2 className="text-2xl font-bold text-slate-700 tracking-tight">Registration Setup</h2>
-            <p className="text-sm text-slate-500 mt-1.5 font-semibold text-gamboge-600 tracking-widest uppercase">--- Employee Onboarding ---</p>
-            {error && (
-              <div className="mt-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-2xl text-sm text-center font-semibold">
-                {error}
-              </div>
-            )}
+        {/* --- DYNAMIC WIZARD HEADER & PROGRESS BAR --- */}
+        <div className="shrink-0 mb-6 text-center px-4">
+          <h2 className="text-3xl font-bold text-slate-700 tracking-tight">Employee Onboarding</h2>
+          
+          <div className="w-full max-w-xs mx-auto mt-5">
+            <div className="flex items-center justify-between relative">
+              <div className="absolute left-0 top-1/2 -translate-y-1/2 w-full h-1.5 bg-slate-200 rounded-full z-0"></div>
+              <div 
+                className="absolute left-0 top-1/2 -translate-y-1/2 h-1.5 bg-gamboge-500 rounded-full z-0 transition-all duration-500 ease-out" 
+                style={{ width: `${((step - 1) / 1) * 100}%` }}
+              ></div>
+              
+              {[1, 2].map(s => (
+                <div 
+                  key={s} 
+                  className={`relative z-10 w-8 h-8 flex items-center justify-center rounded-full transition-all duration-500 ease-out border-2 ${
+                    step >= s 
+                      ? 'bg-gamboge-500 border-gamboge-500 text-white shadow-md' 
+                      : 'bg-slate-100 border-slate-300 text-slate-400'
+                  }`}
+                >
+                  {step > s ? <Check className="w-4 h-4" /> : <span className="text-xs font-extrabold">{s}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+          
+          <p className="text-xs text-slate-500 mt-4 font-bold uppercase tracking-widest">
+            Step {step} of 2: {stepTitles[step-1]}
+          </p>
+
+          {error && (
+            <div className="mt-4 bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-2xl text-sm text-center font-semibold animate-in fade-in slide-in-from-top-2">
+              {error}
+            </div>
+          )}
         </div>
 
-        {/* --- SCROLLABLE EMBOSSED BODY --- */}
-        <div className="flex-1 min-h-0 relative scroll-depth-wrapper w-full flex flex-col">
-          <div className="flex-1 overflow-y-auto p-6 sm:p-10 bg-lightgray neumorphic-scrollbar">
+        {/* --- HORIZONTAL SLIDE WRAPPER --- */}
+        <div className="relative w-full bg-lightgray overflow-hidden rounded-2xl shadow-inner">
+          <div 
+            className="flex transition-transform duration-700 ease-in-out items-start"
+            style={{ 
+              width: '200%', 
+              transform: `translateX(-${step === 1 ? 0 : 50}%)` 
+            }}
+          >
             
-            <div className="space-y-8">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                <InputField label="First Name" name="firstName" value={formData.firstName} onChange={handleChange} required />
-                <InputField label="Middle Name (Optional)" name="middleName" value={formData.middleName} onChange={handleChange} />
-                <InputField label="Last Name" name="lastName" value={formData.lastName} onChange={handleChange} required />
-
-                <InputField asSelect label="Sex" name="gender" value={formData.gender} onChange={handleChange} required>
-                  <option value="Male">Male</option>
-                  <option value="Female">Female</option>
-                  <option value="Other">Other</option>
-                </InputField>
-                <InputField label="Date Of Birth" type="date" name="dateOfBirth" value={formData.dateOfBirth} onChange={handleChange} required icon={<Calendar/>} />
-                <InputField asSelect label="Mother Tongue" name="motherTongue" value={formData.motherTongue} onChange={handleChange} required>
-                  <option value="Hindi">Hindi</option>
-                  <option value="English">English</option>
-                  <option value="Assamese">Assamese</option>
-                </InputField>
-              </div>
-
-              <hr className="border-slate-300/50" />
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <InputField label="Corporate E-mail" type="email" value={lockedEmail} disabled icon={<Mail />} className="opacity-70 cursor-not-allowed" />
-                <InputField label="Alternate E-mail" type="email" name="alternateEmail" placeholder="backup@domain.com" value={formData.alternateEmail} onChange={handleChange} icon={<Mail />} />
+            {/* ======================================================== */}
+            {/* STEP 1: IDENTITY PROFILE                                 */}
+            {/* ======================================================== */}
+            <div className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-4xl mx-auto space-y-10">
                 
-                <div className="p-4 border border-slate-300/50 rounded-2xl bg-lightgray/50 lg:col-span-1">
-                  <InputField label="Mobile No." type="tel" name="mobileNo" value={formData.mobileNo} onChange={handleChange} disabled={isPhoneOtpSent || isPhoneVerified} required icon={<Phone />} className={isPhoneOtpSent || isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} />
-                  <div className="mt-3">
-                    <OtpActionInput label="Phone Verification" targetValue={formData.mobileNo} onSendOtp={(target) => handleSendOtp(target, 'PHONE')} onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'PHONE', otp)} required />
+                <div>
+                  <div className="flex items-center mb-8">
+                    <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><User className="w-6 h-6 text-gamboge-600" /></div>
+                    <div>
+                      <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Personal Details</h3>
+                      <p className="text-sm text-slate-500 font-medium">Verify and complete your registered identity profile.</p>
+                    </div>
+                  </div>
+
+                  {/* Focused Grid without Contact Info */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-8">
+                    <InputField label="First Name" name="firstName" value={formData.firstName} onChange={handleChange} required />
+                    <InputField label="Middle Name (Optional)" name="middleName" value={formData.middleName} onChange={handleChange} />
+                    <InputField label="Last Name" name="lastName" value={formData.lastName} onChange={handleChange} required />
+
+                    <InputField asSelect label="Sex" name="gender" value={formData.gender} onChange={handleChange} required>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </InputField>
+                    <InputField label="Date Of Birth" type="date" name="dateOfBirth" value={formData.dateOfBirth} onChange={handleChange} required icon={<Calendar/>} />
+                    <InputField asSelect label="Mother Tongue" name="motherTongue" value={formData.motherTongue} onChange={handleChange} required>
+                      <option value="Hindi">Hindi</option>
+                      <option value="English">English</option>
+                      <option value="Assamese">Assamese</option>
+                    </InputField>
                   </div>
                 </div>
-              </div>
 
-              <hr className="border-slate-300/50" />
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                <div className="lg:col-span-2 relative group">
-                  <InputField label="Password" type="password" name="password" placeholder={!isPhoneVerified ? "Verify Mobile No. to unlock" : "••••••••"} value={formData.password} onChange={handleChange} required disabled={!isPhoneVerified} icon={<Lock />} />
-                </div>
-                <div className="lg:col-span-2">
-                  <InputField label="Confirm Password" type="password" name="confirmPassword" placeholder={!isPhoneVerified ? "Verify Mobile No. to unlock" : "••••••••"} value={formData.confirmPassword} onChange={handleChange} required disabled={!isPhoneVerified} icon={<Lock />} />
+                {/* 2.1 Contact Verification */}
+                <div>
+                  <div className="flex items-center mb-6">
+                    <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><Phone className="w-6 h-6 text-gamboge-600" /></div>
+                    <div>
+                      <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Contact Verification</h3>
+                      <p className="text-sm text-slate-500 font-medium">Secure your corporate access.</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <InputField label="Corporate E-mail" type="email" value={lockedEmail} disabled icon={<Mail />} className="opacity-70 cursor-not-allowed" />
+                    <InputField label="Alternate E-mail" type="email" name="alternateEmail" placeholder="backup@domain.com" value={formData.alternateEmail} onChange={handleChange} icon={<Mail />} />
+                    
+                    <div className="p-4 border border-slate-300/50 rounded-2xl bg-lightgray/50 lg:col-span-1 shadow-inner">
+                      <InputField label="Mobile No." type="tel" name="mobileNo" value={formData.mobileNo} onChange={handleChange} disabled={isPhoneOtpSent || isPhoneVerified} required icon={<Phone />} className={isPhoneOtpSent || isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} />
+                      <div className="mt-3">
+                        <OtpActionInput label="Phone Verification" targetValue={formData.mobileNo} onSendOtp={(target) => handleSendOtp(target, 'PHONE')} onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'PHONE', otp)} required />
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="lg:col-span-2 space-y-3">
-                  <InputField asSelect label="Security Question 1" name="securityQ1" value={formData.securityQ1} onChange={handleChange} required>
-                    <option value="What is your pets name?">What is your pets name?</option>
-                    <option value="What city were you born in?">What city were you born in?</option>
-                  </InputField>
-                  <InputField label="Answer 1" name="securityA1" value={formData.securityA1} onChange={handleChange} required />
-                </div>
-                
-                <div className="lg:col-span-2 space-y-3">
-                  <InputField asSelect label="Security Question 2" name="securityQ2" value={formData.securityQ2} onChange={handleChange} required>
-                    <option value="Who is your favorite player?">Who is your favorite player?</option>
-                    <option value="What is your mothers maiden name?">What is your mothers maiden name?</option>
-                  </InputField>
-                  <InputField label="Answer 2" name="securityA2" value={formData.securityA2} onChange={handleChange} required />
-                </div>
               </div>
             </div>
+
+            {/* ======================================================== */}
+            {/* STEP 2: ACCOUNT SECURITY                                 */}
+            {/* ======================================================== */}
+            <div className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
+              <div className="max-w-4xl mx-auto space-y-10">
+
+                <hr className="border-slate-300/50" />
+
+                {/* 2.2 Security Credentials & Passwords */}
+                <div>
+                  <div className="flex items-center mb-6">
+                    <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><Lock className="w-6 h-6 text-gamboge-600" /></div>
+                    <div>
+                      <h3 className="text-lg font-extrabold text-slate-700 tracking-tight">Security Settings</h3>
+                      <p className="text-sm text-slate-500 font-medium">Establish your login credentials and recovery methods.</p>
+                    </div>
+                  </div>
+
+                  {/* Password + Strength Panel Grid */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-10">
+                    <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <InputField label="Password" type="password" name="password" placeholder={!isPhoneVerified ? "Verify Mobile No. to unlock" : "••••••••"} value={formData.password} onChange={handleChange} required disabled={!isPhoneVerified} icon={<Lock />} />
+                      <InputField label="Confirm Password" type="password" name="confirmPassword" placeholder={!isPhoneVerified ? "Verify Mobile No. to unlock" : "••••••••"} value={formData.confirmPassword} onChange={handleChange} required disabled={!isPhoneVerified} icon={<Lock />} />
+                    </div>
+                    
+                    {/* Live Password Strength Panel */}
+                    <div className="lg:col-span-1 p-5 rounded-2xl border border-slate-300/50 bg-white/40 shadow-sm relative overflow-hidden">
+                       <div className="absolute top-0 left-0 w-full h-1 bg-slate-200">
+                         <div 
+                           className="h-full bg-green-500 transition-all duration-300 ease-out" 
+                           style={{ width: `${(passwordCriteria.filter(c => c.met).length / 4) * 100}%` }}
+                         />
+                       </div>
+                       <p className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 mt-1">Password Strength</p>
+                       <ul className="space-y-2.5">
+                         {passwordCriteria.map((criterion, idx) => (
+                           <li key={idx} className="flex items-center text-sm font-medium">
+                             <div className={`mr-2.5 flex items-center justify-center w-4 h-4 rounded-full transition-colors ${criterion.met ? 'bg-green-500 text-white' : 'bg-slate-200 text-slate-400'}`}>
+                               {criterion.met ? <Check className="w-3 h-3" /> : <X className="w-3 h-3" />}
+                             </div>
+                             <span className={criterion.met ? 'text-slate-700' : 'text-slate-400'}>{criterion.label}</span>
+                           </li>
+                         ))}
+                       </ul>
+                    </div>
+                  </div>
+
+                  {/* Security Questions */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-8">
+                    <div className="space-y-4">
+                      <InputField asSelect label="Security Question 1" name="securityQ1" value={formData.securityQ1} onChange={handleChange} required>
+                        <option value="What is your pets name?">What is your pets name?</option>
+                        <option value="What city were you born in?">What city were you born in?</option>
+                      </InputField>
+                      <InputField label="Answer 1" name="securityA1" value={formData.securityA1} onChange={handleChange} required />
+                    </div>
+                    
+                    <div className="space-y-4">
+                      <InputField asSelect label="Security Question 2" name="securityQ2" value={formData.securityQ2} onChange={handleChange} required>
+                        <option value="Who is your favorite player?">Who is your favorite player?</option>
+                        <option value="What is your mothers maiden name?">What is your mothers maiden name?</option>
+                      </InputField>
+                      <InputField label="Answer 2" name="securityA2" value={formData.securityA2} onChange={handleChange} required />
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
           </div>
         </div>
 
-        {/* --- STATIC STICKY FOOTER --- */}
-        <div className="shrink-0 pt-6 mt-2 flex flex-col items-center relative z-10 bg-transparent">
-          <button type="submit" disabled={isLoading || !isPhoneVerified} className="shine-btn w-full px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
-            {isLoading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <ShieldCheck className="w-5 h-5 mr-2" />}
-            <span>Complete Registration</span>
-          </button>
+        {/* --- DYNAMIC FOOTER --- */}
+        <div className="shrink-0 pt-6 mt-2 flex flex-col-reverse sm:flex-row justify-between items-center gap-4 bg-transparent relative z-10 px-4">
           
-          <Link to="/login" className="mt-5 text-xs font-bold text-slate-500 hover:text-slate-800 flex items-center justify-center space-x-1.5 uppercase tracking-widest transition-colors">
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to Login</span>
-          </Link>
-        </div>
+          {step === 1 ? (
+             <Link to="/login" className="text-xs font-bold text-slate-500 hover:text-slate-800 uppercase tracking-widest transition-colors w-full sm:w-auto text-center py-2 flex items-center justify-center space-x-1.5">
+                <ArrowLeft className="w-4 h-4" />
+                <span>Return to Login</span>
+             </Link>
+          ) : (
+             <button type="button" onClick={prevStep} className="w-full sm:w-auto px-8 py-4 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-2xl text-sm uppercase tracking-widest transition-colors flex items-center justify-center">
+                <ArrowLeft className="w-5 h-5 mr-2" />
+                <span>Back</span>
+             </button>
+          )}
+          
+          {step === 2 ? (
+             <button type="submit" disabled={isLoading} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
+                {isLoading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <ShieldCheck className="w-5 h-5 mr-2" />}
+                <span>Complete Registration</span>
+             </button>
+          ) : (
+             <button type="button" onClick={nextStep} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest">
+                <span>Next Phase</span>
+                <ArrowRight className="w-5 h-5 ml-2" />
+             </button>
+          )}
 
+        </div>
       </form>
     </AuthLayout>
   );

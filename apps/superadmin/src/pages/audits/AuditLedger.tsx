@@ -104,7 +104,7 @@ export default function AuditLedger() {
                         <div className="flex items-center">
                           <div className="w-2 h-2 rounded-full bg-emerald-500 mr-3 animate-pulse opacity-50"></div>
                           <div>
-                            <div className="font-bold text-slate-200">{log.first_name} {log.last_name}</div>
+                            <div className="font-bold text-slate-400">{log.first_name} {log.last_name}</div>
                             <div className="text-[10px] text-slate-500">{log.actor_email}</div>
                           </div>
                         </div>

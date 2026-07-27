@@ -7,6 +7,7 @@ import TenantDetails from './pages/tenants/TenantDetails';
 import GlobalUsers from './pages/users/GlobalUsers';
 import AuditLedger from './pages/audits/AuditLedger';
 import SystemTelemetry from './pages/dashboard/SystemTelemetry';
+import FeatureFlags from './pages/dashboard/FeatureFlags';
 import AdminLogin from './pages/auth/AdminLogin';
 import ProtectedAdminRoute from './components/layout/ProtectedAdminRoute';
 import { AdminAuthProvider } from './hooks/useAdminAuth';
@@ -22,18 +23,25 @@ export default function App() {
           {/* Protected Control Plane Routes */}
           <Route element={<ProtectedAdminRoute />}>
             <Route element={<SuperAdminLayout />}>
-              <Route path="/" element={<PlatformOverview />} />
+              {/* Cleanly redirect root to the dashboard to prevent bounces */}
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              
+              {/* Explicitly define the dashboard route */}
+              <Route path="/dashboard" element={<PlatformOverview />} />
+              
               <Route path="/tenants" element={<TenantList />} />
               <Route path="/tenants/:tenantId" element={<TenantDetails />}/>
               <Route path="/users" element={<GlobalUsers />} />
               <Route path="/audits" element={<AuditLedger />} />
-              <Route path="/telemetry" element={<SystemTelemetry />} />
-              {/* Future routes: /users, /billing, /security, /audits */}
+              <Route path="/telemetry" element={<SystemTelemetry />} />              
+              <Route path="/tiers" element={<FeatureFlags />} />
+
+              {/* Future routes: /billing, /security, /audits */}
             </Route>
           </Route>
 
           {/* Catch-all */}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </Router>
     </AdminAuthProvider>

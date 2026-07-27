@@ -119,7 +119,7 @@ export default function PlatformOverview() {
             <h3 className="text-4xl font-black text-white tracking-tight mb-1">
                {isLoading && !stats.total_global_users ? <span className="animate-pulse text-slate-700">--</span> : formatNumber(stats.total_global_users)}
             </h3>
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Global Identities</p>
+            <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Global Users</p>
           </div>
         </div>
 
@@ -213,7 +213,7 @@ export default function PlatformOverview() {
         
         {/* Warning Banner for Slow Queries */}
         {t?.db_slow_query_count && t.db_slow_query_count > 0 ? (
-          <div className="mt-6 flex items-center bg-amber-950/30 border border-amber-900/50 rounded-xl p-3 px-4">
+          <div className="mt-6 flex items-center bg-amber-950/60 border border-amber-900/50 rounded-xl p-3 px-4">
             <span className="flex h-2 w-2 relative mr-3 shrink-0">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>

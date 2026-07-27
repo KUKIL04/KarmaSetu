@@ -2,14 +2,13 @@
 import { adminApiClient } from './client';
 
 export const SuperAdminAPI = {
-
-  // Platform Analytics
+  // Platform Metrics
   getPlatformStats: async () => {
     const response = await adminApiClient.get('/platform/stats');
     return response.data;
   },
 
-  // Tenant Management
+  // Fleet Management
   listTenants: async () => {
     const response = await adminApiClient.get('/platform/tenants');
     return response.data;
@@ -20,12 +19,17 @@ export const SuperAdminAPI = {
     return response.data;
   },
 
-  updateTenantStatus: async (tenantId: string, status: 'ACTIVE' | 'FROZEN') => {
+  updateTenantStatus: async (tenantId: string, status: 'ACTIVE' | 'FROZEN' | 'PENDING_APPROVAL') => {
     const response = await adminApiClient.put(`/platform/tenants/${tenantId}/status`, { status });
     return response.data;
   },
 
-  // Global User Management (To be implemented on backend)
+  updateTenantSubscription: async (tenantId: string, planTier: 'FREE_TIER' | 'PREMIUM_TIER') => {
+    const response = await adminApiClient.put(`/platform/tenants/${tenantId}/subscription`, { planTier });
+    return response.data;
+  },
+
+  // Global Identities & Blacklists
   listGlobalUsers: async () => {
     const response = await adminApiClient.get('/platform/users');
     return response.data;
@@ -36,7 +40,7 @@ export const SuperAdminAPI = {
     return response.data;
   },
 
-  // Audit Ledger
+  // Audit Logs & System Telemetry
   getAuditLogs: async () => {
     const response = await adminApiClient.get('/platform/audits');
     return response.data;
