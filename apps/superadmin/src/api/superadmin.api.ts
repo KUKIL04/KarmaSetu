@@ -54,5 +54,26 @@ export const SuperAdminAPI = {
   flushTelemetry: async () => {
     const response = await adminApiClient.post('/platform/telemetry/flush');
     return response.data;
-  }
+  },
+
+  // --- Entitlement & Feature Flags ---
+  getFeatureMatrix: async () => {
+    const response = await adminApiClient.get('/platform/features'); 
+    return response.data;
+  },
+
+  createPlanDefinition: async (data: { code: string; name: string; monthlyPriceUsd: number; maxMau: number | null; maxApiRequests: number | null; tierRank: number }) => {
+    const response = await adminApiClient.post('/platform/plans', data);
+    return response.data;
+  },
+
+  updatePlanDefinition: async (planCode: string, data: { monthlyPriceUsd: number; maxMau: number | null; maxApiRequests: number | null }) => {
+    const response = await adminApiClient.put(`/platform/plans/${planCode}`, data);
+    return response.data;
+  },
+
+  updateFeatureFlag: async (featureKey: string, minPlanCode: string) => {
+    const response = await adminApiClient.put(`/platform/features/${featureKey}`, { minPlanCode });
+    return response.data;
+  },
 };

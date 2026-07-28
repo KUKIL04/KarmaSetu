@@ -3,10 +3,12 @@ import { AdminController } from '../controllers/admin.controller.js';
 import { ApiKeyController } from '../controllers/apikey.controller.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.js';
 import { uploadLogo } from '../middlewares/upload.js';
+import { requireQuota } from '../middlewares/quota.js';
+import { requireFeature } from '../middlewares/entitlement.js';
 
 const router: Router = Router();
 
-router.post('/invite', requireAuth, requireAdmin, AdminController.inviteUser);
+router.post('/invite', requireAuth, requireAdmin, requireQuota('MAU'), AdminController.inviteUser);
 
 router.get('/invitations', 
   (req, res, next) => requireAuth(req, res, next), 
@@ -20,7 +22,7 @@ router.delete('/invitations/:inviteId',
   (req, res, next) => AdminController.revokeInvitation(req as any, res, next)
 );
 
-router.post('/modules', requireAuth, requireAdmin, AdminController.registerModule);
+router.post('/modules', requireAuth, requireAdmin, requireQuota('MAU'), AdminController.registerModule);
 
 router.post('/grant-access', requireAuth, requireAdmin, AdminController.grantUserAccess);
 
@@ -55,6 +57,7 @@ router.get('/roles',
 
 router.post('/roles', 
   (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
   (req, res, next) => AdminController.createRole(req as any, res, next)
 );
 
@@ -66,12 +69,14 @@ router.get('/roles/:roleId/users',
 router.post('/roles/bulk-grant', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
   (req, res, next) => AdminController.grantBulkRoleAccess(req as any, res, next)
 );
 
 router.delete('/users/:userId/roles/:roleId', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
   (req, res, next) => AdminController.revokeRoleAccess(req as any, res, next)
 );
 
@@ -134,11 +139,13 @@ router.get('/settings',
 
 router.put('/settings', 
   (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireFeature('customTheme')(req as any, res, next),
   (req, res, next) => AdminController.updateTenantSettings(req as any, res, next)
 );
 
 router.post('/settings/logo', 
   (req, res, next) => requireAuth(req, res, next),
+  (req, res, next) => requireFeature('customTheme')(req as any, res, next),
   uploadLogo.single('logo'), // 'logo' must match the FormData field name from React
   (req, res, next) => AdminController.uploadWorkspaceLogo(req as any, res, next)
 );
@@ -160,6 +167,25 @@ router.delete('/api-keys/:id',
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
   (req, res, next) => ApiKeyController.revokeKey(req as any, res, next)
+);
+
+// -- Billing & Subscriptions --
+router.get('/billing/status', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.getBillingStatus(req as any, res, next)
+);
+
+router.get('/billing/plans', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.getAvailablePlans(req as any, res, next)
+);
+
+router.post('/billing/upgrade', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.upgradePlan(req as any, res, next)
 );
 
 // -- Webhook Integrations --

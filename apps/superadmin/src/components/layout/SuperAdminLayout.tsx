@@ -39,7 +39,7 @@ export default function SuperAdminLayout() {
     {
       label: 'Control Plane',
       items: [
-        { name: 'Feature Flags', path: '/tiers', icon: Flag, placeholder: true },
+        { name: 'Feature Flags', path: '/tiers', icon: Flag },
         { name: 'Audit Ledger', path: '/audits', icon: Shield },
       ]
     }
@@ -52,7 +52,7 @@ export default function SuperAdminLayout() {
       <header className="h-16 flex items-center justify-between px-4 md:px-6 border-b border-slate-800 bg-slate-950 shrink-0 z-30 shadow-sm relative">
         <div className="flex items-center">
           <Terminal className="w-6 h-6 text-indigo-500 mr-3" />
-          <span className="font-extrabold text-white tracking-tight uppercase text-lg">Karmasetu OS</span>
+          <span className="font-extrabold text-white tracking-tight uppercase text-lg">AUTHENTRY OS</span>
         </div>
         
         <div className="flex items-center bg-slate-800 rounded-xl p-1.5 md:p-2 border border-slate-800">

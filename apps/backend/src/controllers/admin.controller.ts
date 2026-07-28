@@ -7,6 +7,7 @@ import { EmailService } from '../services/email.service.js';
 import { EventDispatcherService } from '../services/event-dispatcher.service.js';
 import fs from 'fs';
 import path from 'path';
+import { pool } from '../db/index.js';
 
 export class AdminController {
   // Generate Invite Links & Handle Global Identity Routing
@@ -585,7 +586,29 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
       const settings = await QueryService.getTenantSettings(tenantId);
-      return res.json(settings);
+      
+      // Check active entitlements
+      const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
+      const domainEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customDomains');
+
+      // READ-MASKING: Override ghost configurations if the workspace was downgraded
+      if (!themeEntitlement.isAllowed) {
+        settings.logo_url = null;
+        settings.theme_color = '#c87c0a'; // Fallback to standard platform default
+      }
+
+      if (!domainEntitlement.isAllowed) {
+        settings.custom_domain = null;
+      }
+
+      // Append lock statuses so the React UI can render upgrade banners
+      return res.json({
+        ...settings,
+        locks: {
+          customTheme: !themeEntitlement.isAllowed,
+          customDomains: !domainEntitlement.isAllowed
+        }
+      });
     } catch (err) {
       next(err);
     }
@@ -645,6 +668,119 @@ export class AdminController {
       });
 
       return res.json({ success: true, message: 'Workspace settings committed', settings: updatedSettings });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- BILLING & SUBSCRIPTIONS ---
+
+  static async getBillingStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // 1. Fetch Subscription Data
+      const subQuery = `
+        SELECT ts.plan_code, ts.subscription_status, pd.name as plan_name, pd.monthly_price_usd, pd.tier_rank
+        FROM tenant_subscriptions ts
+        JOIN plan_definitions pd ON ts.plan_code = pd.code
+        WHERE ts.tenant_id = $1
+      `;
+      const subRes = await pool.query(subQuery, [tenantId]);
+
+      // 2. Fetch MAU Limits
+      const mauQuota = await QueryService.getTenantMauQuota(tenantId);
+      
+      // 3. Fetch API Limits
+      const apiQuota = await QueryService.getTenantApiQuota(tenantId);
+      
+      // 4. Fetch LIVE API usage directly from Redis
+      const currentMonth = new Date().toISOString().slice(0, 7); 
+      const apiUsageKey = `quota:api_usage:${tenantId}:${currentMonth}`;
+      const currentApiUsageStr = await redisClient.get(apiUsageKey);
+
+      return res.json({
+        subscription: subRes.rows[0],
+        usage: {
+          mau: { 
+            current: parseInt(mauQuota.current_usage, 10) || 0, 
+            max: mauQuota.max_allowed 
+          },
+          api: { 
+            current: parseInt(currentApiUsageStr || '0', 10), 
+            max: apiQuota.max_allowed 
+          }
+        }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getAvailablePlans(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const query = `
+        SELECT code, name, monthly_price_usd, max_mau, max_api_requests, tier_rank 
+        FROM plan_definitions 
+        WHERE is_active = TRUE 
+        ORDER BY tier_rank ASC
+      `;
+      const result = await pool.query(query);
+      return res.json(result.rows);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async upgradePlan(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const { planCode } = req.body;
+      
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+      if (!planCode) return res.status(400).json({ error: 'Target plan code required' });
+
+      // Fetch the new plan details to get the name and limits for the email
+      const planQuery = 'SELECT name, max_mau, max_api_requests FROM plan_definitions WHERE code = $1';
+      const planRes = await pool.query(planQuery, [planCode]);
+      
+      if (planRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Invalid plan code selected.' });
+      }
+      const newPlan = planRes.rows[0];
+
+      // Mock Checkout: Directly update the tenant's plan
+      await pool.query(
+        'UPDATE tenant_subscriptions SET plan_code = $1 WHERE tenant_id = $2',
+        [planCode, tenantId]
+      );
+
+      // Audit Log
+      await QueryService.logEvent(
+        tenantId, req.user?.userId || null, 'SUBSCRIPTION_UPGRADED', req.ip || '127.0.0.1', 'System', { newPlan: planCode }
+      );
+
+      // CRITICAL: Flush the Redis cache so the Quota Engine instantly recognizes the new limits
+      await redisClient.del(`quota:api_limit:${tenantId}`);
+      await redisClient.del(`entitlement:${tenantId}:*`); // Flush entitlement cache
+
+      // Dispatch Upgrade Emails to Workspace Admins
+      try {
+        const admins = await QueryService.getTenantAdmins(tenantId);
+        for (const admin of admins) {
+          await EmailService.sendPlanUpgradeEmail(
+            admin.email, 
+            newPlan.name, 
+            newPlan.max_mau, 
+            newPlan.max_api_requests
+          );
+        }
+      } catch (emailErr) {
+        console.error('Non-fatal: Failed to notify admins of plan upgrade', emailErr);
+      }
+
+      return res.json({ success: true, message: 'Plan upgraded successfully!' });
     } catch (err) {
       next(err);
     }

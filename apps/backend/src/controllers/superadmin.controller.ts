@@ -14,7 +14,7 @@ export class SuperAdminController {
         SELECT 
           (SELECT COUNT(*) FROM tenants WHERE status = 'ACTIVE') as active_tenants,
           (SELECT COUNT(*) FROM users) as total_global_users,
-          (SELECT COALESCE(SUM(api_request_count), 0) FROM tenant_subscriptions) as total_api_requests
+          (SELECT COALESCE(SUM(lifetime_api_calls), 0) FROM tenant_subscriptions) as total_api_requests
       `);
 
 
@@ -40,13 +40,13 @@ export class SuperAdminController {
       return res.json({
         ...stats.rows[0],
         telemetry: {
-          live_api_calls: parseInt(globalCalls || '0'),
-          live_errors: parseInt(globalErrors || '0'),
+          live_api_calls: parseInt(globalCalls || '0', 10),
+          live_errors: parseInt(globalErrors || '0', 10),
           auth_latency_ms: parseFloat(cryptoLatency || '0'),
-          email_provider_errors: parseInt(emailErrors || '0'),
-          db_query_count: parseInt(dbQueryCount || '0'),
+          email_provider_errors: parseInt(emailErrors || '0', 10),
+          db_query_count: parseInt(dbQueryCount || '0', 10),
           db_last_latency_ms: parseFloat(dbLastLatency || '0'),
-          db_slow_query_count: parseInt(dbSlowQueryCount || '0')          
+          db_slow_query_count: parseInt(dbSlowQueryCount || '0', 10)          
         }
       });
     } catch (err) {
@@ -59,11 +59,13 @@ export class SuperAdminController {
     try {
       const query = `
         SELECT t.id, t.company_name, t.custom_domain, t.status, t.created_at,
-               COALESCE(ts.plan_tier, 'FREE_TIER') as plan_tier,
+               COALESCE(pd.name, 'Free Workspace') as plan_tier, -- Fetches the actual plan name!
                (SELECT COUNT(*) FROM workspace_memberships wm WHERE wm.tenant_id = t.id AND wm.status = 'ACTIVE')::int as mau_count,
-               COALESCE(ts.api_request_count, 0) as api_request_count
+               COALESCE(ts.api_request_count, 0) as current_cycle_api_calls,
+               COALESCE(ts.lifetime_api_calls, 0) as lifetime_api_calls
         FROM tenants t
         LEFT JOIN tenant_subscriptions ts ON t.id = ts.tenant_id
+        LEFT JOIN plan_definitions pd ON ts.plan_code = pd.code -- Joins the new Entitlement engine
         ORDER BY t.created_at DESC;
       `;
       const tenants = await pool.query(query);
@@ -79,11 +81,13 @@ export class SuperAdminController {
       const { tenantId } = req.params;
       const query = `
         SELECT t.id, t.company_name, t.custom_domain, t.status, t.created_at,
-               COALESCE(ts.plan_tier, 'FREE_TIER') as plan_tier,
+               COALESCE(pd.name, 'Free Workspace') as plan_tier,
                (SELECT COUNT(*) FROM workspace_memberships wm WHERE wm.tenant_id = t.id AND wm.status = 'ACTIVE')::int as mau_count,
-               COALESCE(ts.api_request_count, 0) as api_request_count
+               COALESCE(ts.api_request_count, 0) as current_cycle_api_calls,
+               COALESCE(ts.lifetime_api_calls, 0) as lifetime_api_calls
         FROM tenants t
         LEFT JOIN tenant_subscriptions ts ON t.id = ts.tenant_id
+        LEFT JOIN plan_definitions pd ON ts.plan_code = pd.code
         WHERE t.id = $1;
       `;
       const result = await pool.query(query, [tenantId]);

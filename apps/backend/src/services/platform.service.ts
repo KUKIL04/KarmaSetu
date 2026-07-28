@@ -10,7 +10,7 @@ export class PlatformService {
       SELECT 
         (SELECT COUNT(*) FROM tenants WHERE status = 'ACTIVE') as active_tenants,
         (SELECT COUNT(*) FROM users) as total_global_users,
-        (SELECT COALESCE(SUM(api_request_count), 0) FROM tenant_subscriptions) as total_api_requests
+        (SELECT COALESCE(SUM(lifetime_api_calls), 0) FROM tenant_subscriptions) as total_api_requests
     `;
     const stats = await pool.query(statsQuery);
 
@@ -65,5 +65,92 @@ export class PlatformService {
       INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
       VALUES ($1, $2, $3)
     `, [actorId, 'TELEMETRY_FLUSHED', ipAddress]);
+  }
+
+  // Add inside PlatformService class
+
+  // --- ENTITLEMENT & FEATURE FLAG MANAGEMENT ---
+
+  static async getFeatureFlags() {
+    const query = `
+      SELECT 
+        ff.feature_key, 
+        ff.description, 
+        ff.min_plan_code, 
+        ff.is_globally_enabled, 
+        COALESCE(pd.tier_rank, 0) as tier_rank 
+      FROM feature_flags ff
+      LEFT JOIN plan_definitions pd ON ff.min_plan_code = pd.code
+      ORDER BY tier_rank ASC, ff.feature_key ASC;
+    `;
+    const res = await pool.query(query);
+    return res.rows;
+  }
+
+  static async createPlanDefinition(
+    code: string, name: string, price: number, maxMau: number | null, maxApi: number | null, tierRank: number, actorId: string, ipAddress: string
+  ) {
+    const query = `
+      INSERT INTO plan_definitions (code, name, monthly_price_usd, max_mau, max_api_requests, tier_rank)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      RETURNING *;
+    `;
+    const res = await pool.query(query, [code, name, price, maxMau, maxApi, tierRank]);
+
+    await pool.query(`
+      INSERT INTO superadmin_audit_logs (actor_id, action, metadata, ip_address)
+      VALUES ($1, $2, $3, $4)
+    `, [actorId, 'PLAN_DEFINITION_CREATED', JSON.stringify({ code, name }), ipAddress]);
+
+    return res.rows[0];
+  }
+
+  static async getPlanDefinitions() {
+    const query = `
+      SELECT code, name, monthly_price_usd, max_mau, max_api_requests, tier_rank 
+      FROM plan_definitions 
+      ORDER BY tier_rank ASC
+    `;
+    const res = await pool.query(query);
+    return res.rows;
+  }
+
+  static async updatePlanDefinition(code: string, price: number, maxMau: number | null, maxApi: number | null, actorId: string, ipAddress: string) {
+    const query = `
+      UPDATE plan_definitions 
+      SET monthly_price_usd = $1, max_mau = $2, max_api_requests = $3, updated_at = CURRENT_TIMESTAMP
+      WHERE code = $4
+      RETURNING *;
+    `;
+    const res = await pool.query(query, [price, maxMau, maxApi, code]);
+
+    if (res.rows.length > 0) {
+      await pool.query(`
+        INSERT INTO superadmin_audit_logs (actor_id, action, metadata, ip_address)
+        VALUES ($1, $2, $3, $4)
+      `, [actorId, 'PLAN_DEFINITION_UPDATED', JSON.stringify({ code, price, maxMau, maxApi }), ipAddress]);
+    }
+
+    return res.rows[0];
+  }
+
+  static async updateFeatureTier(featureKey: string, minPlanCode: string, actorId: string, ipAddress: string) {
+    const query = `
+      UPDATE feature_flags 
+      SET min_plan_code = $1, updated_at = CURRENT_TIMESTAMP
+      WHERE feature_key = $2
+      RETURNING *;
+    `;
+    const res = await pool.query(query, [minPlanCode, featureKey]);
+
+    if (res.rows.length > 0) {
+      // Security: Log the platform-level configuration change
+      await pool.query(`
+        INSERT INTO superadmin_audit_logs (actor_id, action, metadata, ip_address)
+        VALUES ($1, $2, $3, $4)
+      `, [actorId, 'FEATURE_TIER_UPDATED', JSON.stringify({ featureKey, minPlanCode }), ipAddress]);
+    }
+
+    return res.rows[0];
   }
 }

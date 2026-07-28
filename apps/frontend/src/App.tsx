@@ -21,6 +21,7 @@ import RolesManager from './pages/admin/RolesManager';
 import ModuleManager from './pages/admin/ModuleManager';
 import SecurityControl from './pages/admin/SecurityControl';
 import WorkspaceSettings from './pages/admin/WorkspaceSettings';
+import BillingSettings from './pages/admin/BillingSettings';
 
 export default function App() {
   return (
@@ -51,6 +52,7 @@ export default function App() {
               <Route path="modules" element={<ModuleManager />} />
               <Route path="security" element={<SecurityControl />} />
               <Route path="settings" element={<WorkspaceSettings />} />
+              <Route path="billing" element={<BillingSettings />} />
             </Route>
           </Route>
 

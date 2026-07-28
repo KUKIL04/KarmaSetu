@@ -256,4 +256,36 @@ export class EmailService {
       console.error("Failed to send global blacklist email:", error);
     }
   }
+
+  // --- 9. Plan Upgrade Notification ---
+  static async sendPlanUpgradeEmail(to: string, planName: string, maxMau: number | null, maxApiRequests: number | null) {
+    try {
+      const transporter = await this.getTransporter();
+      const info = await Telemetry.track('email', 'send_plan_upgrade', async () => {
+        return await transporter.sendMail({
+          from: '"Workspace Billing" <billing@authentry.com>',
+          to,
+          subject: `Workspace Upgraded to ${planName}`,
+          html: `
+            <div style="font-family: Arial, sans-serif; padding: 20px; color: #334155;">
+              <h2 style="color: #10b981;">Subscription Upgraded 🚀</h2>
+              <p>Your workspace has been successfully upgraded to the <strong>${planName}</strong> tier.</p>
+              
+              <h3 style="margin-top: 20px; color: #475569;">New Plan Limits:</h3>
+              <ul style="background-color: #f8fafc; padding: 15px 15px 15px 35px; border-radius: 8px; border: 1px solid #e2e8f0;">
+                <li style="margin-bottom: 8px;"><strong>Active Users (MAU):</strong> ${maxMau === null ? 'Unlimited' : maxMau}</li>
+                <li><strong>API Requests:</strong> ${maxApiRequests === null ? 'Unlimited' : maxApiRequests}</li>
+              </ul>
+              
+              <p style="margin-top: 20px;">All previously restricted features for this tier (such as advanced RBAC and custom branding) are now unlocked and available in your admin dashboard.</p>
+              <p style="font-size: 12px; color: #64748b; margin-top: 30px;">Thank you for growing with AUTHENTRY.</p>
+            </div>
+          `
+        });
+      });
+      console.log(`\n📩 Plan upgrade email sent to ${to}\n🔗 Preview: %s\n`, nodemailer.getTestMessageUrl(info));
+    } catch (error) {
+      console.error("Failed to send plan upgrade email:", error);
+    }
+  }
 }

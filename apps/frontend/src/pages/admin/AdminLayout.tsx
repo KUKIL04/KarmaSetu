@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
-import { ShieldCheck, PlusCircle, UserCheck, Users, Activity, LogOut, LayoutGrid, Key, Layers, ShieldAlert, Settings, Menu } from 'lucide-react';
+import { ShieldCheck, PlusCircle, UserCheck, Users, Activity, LogOut, LayoutGrid, Key, Layers, ShieldAlert, Settings, Menu, CreditCard } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 
 export default function AdminLayout() {
@@ -53,11 +53,12 @@ export default function AdminLayout() {
     { to: "/admin/audits", icon: Activity, label: "System Audits" },
     { to: "/admin/security", icon: ShieldAlert, label: "Live Sessions" },
     { to: "/admin/settings", icon: Settings, label: "Workspace Settings" },
+    { to: "/admin/billing", icon: CreditCard, label: "Billing & Usage" },
   ];
 
   const minimized = isMobile ? false : isCollapsed;
 
-  // 🚀 THE MAGIC CSS: Smoothly animates width, opacity, and margins without snapping
+  // Smoothly animates width, opacity, and margins without snapping
   const spanTransitionClass = `overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-in-out ${
     minimized ? 'max-w-0 opacity-0 ml-0' : 'max-w-[250px] opacity-100 ml-3'
   }`;
@@ -70,7 +71,7 @@ export default function AdminLayout() {
     } ${minimized ? 'justify-center p-3' : 'justify-start px-4 py-3'}`;
 
   return (
-    // 🚀 FIXED: h-screen prevents the entire layout window from scrolling
+    // h-screen prevents the entire layout window from scrolling
     <div className="h-screen flex bg-slate-50 font-sans text-slate-800 overflow-hidden">
       
       {isMobile && isMobileOpen && (
@@ -97,7 +98,7 @@ export default function AdminLayout() {
         </header>
       )}
 
-      {/* 🚀 FIXED: Sidebar is now locked to h-screen and won't scroll unless nav overflows */}
+      {/* Sidebar is now locked to h-screen and won't scroll unless nav overflows */}
       <aside 
         onMouseEnter={() => !isMobile && setIsCollapsed(false)}
         onMouseLeave={() => !isMobile && setIsCollapsed(true)}
@@ -122,7 +123,7 @@ export default function AdminLayout() {
             return (
               <NavLink key={link.to} to={link.to} end={link.end} onClick={() => isMobile && setIsMobileOpen(false)} className={navItemClass} title={minimized ? link.label : ''}>
                 <Icon className={`w-5 h-5 shrink-0 transition-transform ${minimized ? 'mx-auto' : ''}`} />
-                {/* 🚀 FIXED: Uses the smooth transition class */}
+                {/*  Uses the smooth transition class */}
                 <span className={spanTransitionClass}>{link.label}</span>
               </NavLink>
             );
@@ -131,7 +132,7 @@ export default function AdminLayout() {
 
         {!isMobile && (
           <div className="p-4 border-t border-slate-200 bg-slate-50/50 shrink-0">
-            {/* 🚀 FIXED: Bottom buttons now smoothly expand/collapse identically to nav items */}
+            {/* Bottom buttons now smoothly expand/collapse identically to nav items */}
             <button onClick={() => navigate('/')} className={`w-full flex items-center mb-2 rounded-xl text-sm font-bold tracking-widest uppercase transition-all duration-300 ${minimized ? 'justify-center p-3 text-slate-500 hover:text-gamboge-600' : 'justify-start px-4 py-3 text-slate-500 hover:text-slate-800 hover:bg-slate-200/50'}`} title={minimized ? "Workspace Hub" : ""}>
               <LayoutGrid className={`w-5 h-5 shrink-0 transition-transform ${minimized ? 'mx-auto' : ''}`} />
               <span className={spanTransitionClass}>Workspace Hub</span>
@@ -147,7 +148,7 @@ export default function AdminLayout() {
         )}
       </aside>
 
-      {/* 🚀 FIXED: Main area is exclusively responsible for scrolling page content */}
+      {/* Main area is exclusively responsible for scrolling page content */}
       <main 
         className="flex-1 h-screen overflow-y-auto scroll-smooth transition-all duration-300 relative flex flex-col"
         style={{
