@@ -130,6 +130,7 @@ export default function ProvisioningManager() {
                   title="User Limit Reached" 
                   description={`Your workspace has reached the limit of ${mauUsage.max} active users. Upgrade to invite more personnel.`}
                   requiredTier="Premium"
+                  layout="col"
                   onUpgrade={() => navigate('/admin/billing')}
                 />
               </div>
