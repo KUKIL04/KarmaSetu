@@ -253,6 +253,10 @@ export class AdminController {
       // 3. Set user as Active!
       await QueryService.updateUserStatus(targetUserId, tenantId, 'ACTIVE');
 
+      // 4. Fetch full user details and context for Webhook Delivery
+      const userRecord = await QueryService.getUserByIdAndTenant(targetUserId, tenantId);
+      const accessContext = await QueryService.getUserAccessContext(targetUserId, tenantId);
+
       await QueryService.logEvent(
         tenantId,
         adminId,
@@ -261,6 +265,18 @@ export class AdminController {
         req.headers['user-agent'] || 'unknown',
         { targetUserId, moduleIds, roleIds }
       );
+
+      // DISPATCH CRITICAL IDENTITY EVENT TO WEBHOOK SUBSCRIBERS
+      await EventDispatcherService.dispatch(tenantId, 'user.access.granted', {
+        userId: targetUserId,
+        email: userRecord?.email,
+        firstName: userRecord?.first_name,
+        lastName: userRecord?.last_name,
+        status: 'ACTIVE',
+        roles: accessContext.roles,
+        modules: accessContext.modules,
+        isAdmin: userRecord?.is_tenant_admin || false
+      }, 1); // Priority 1
 
       return res.json({ success: true, message: 'Access granted. User is now ACTIVE.' });
     } catch (err) {
@@ -589,24 +605,17 @@ export class AdminController {
       
       // Check active entitlements
       const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
-      const domainEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customDomains');
+      const webhookEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'webhooksIntegration');
 
-      // READ-MASKING: Override ghost configurations if the workspace was downgraded
-      if (!themeEntitlement.isAllowed) {
-        settings.logo_url = null;
-        settings.theme_color = '#c87c0a'; // Fallback to standard platform default
-      }
-
-      if (!domainEntitlement.isAllowed) {
-        settings.custom_domain = null;
-      }
-
-      // Append lock statuses so the React UI can render upgrade banners
       return res.json({
-        ...settings,
+        id: settings.id,
+        name: settings.name, 
+        customDomain: themeEntitlement.isAllowed ? settings.custom_domain : '',
+        logoUrl: themeEntitlement.isAllowed ? settings.logo_url : '',
+        themeColor: themeEntitlement.isAllowed ? settings.theme_color : '#c87c0a',
         locks: {
           customTheme: !themeEntitlement.isAllowed,
-          customDomains: !domainEntitlement.isAllowed
+          webhooksIntegration: !webhookEntitlement.isAllowed
         }
       });
     } catch (err) {
@@ -647,24 +656,29 @@ export class AdminController {
       // Fetch current settings to check if the logo was actually replaced
       const currentTenant = await QueryService.getTenantSettings(tenantId);
 
-      // If the database has an old logo, and it doesn't match the newly submitted logoUrl...
-      if (currentTenant && currentTenant.logo_url && currentTenant.logo_url !== logoUrl) {
-        // Obliterate the old image from the hard drive
+      // Check Entitlements to see what they are actually allowed to save
+      const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
+
+      // SMART FILTER: Only accept incoming premium values if they have the tier
+      // Otherwise, securely revert to the previous values from the database
+      const finalLogoUrl = themeEntitlement.isAllowed ? logoUrl : currentTenant.logo_url;
+      const finalThemeColor = themeEntitlement.isAllowed ? themeColor : currentTenant.theme_color;
+      const finalCustomDomain = themeEntitlement.isAllowed ? customDomain : currentTenant.custom_domain;
+
+      // Obliterate the old image from the hard drive ONLY if it was legally replaced
+      if (currentTenant && currentTenant.logo_url && currentTenant.logo_url !== finalLogoUrl) {
         if (currentTenant.logo_url.startsWith('/uploads/')) {
           const oldFilePath = path.join(process.cwd(), 'public', currentTenant.logo_url);
-          
-          if (fs.existsSync(oldFilePath)) {
-            fs.unlinkSync(oldFilePath);
-          }
+          if (fs.existsSync(oldFilePath)) fs.unlinkSync(oldFilePath);
         }
       }
 
       // Commit the final state to PostgreSQL
       const updatedSettings = await QueryService.updateTenantSettings(tenantId, {
         name,
-        customDomain,
-        logoUrl,
-        themeColor
+        customDomain: finalCustomDomain,
+        logoUrl: finalLogoUrl,
+        themeColor: finalThemeColor
       });
 
       return res.json({ success: true, message: 'Workspace settings committed', settings: updatedSettings });
@@ -861,33 +875,29 @@ export class AdminController {
     }
   }
 
-  // --- GLOBAL SGC BATCH SYNC (PRE-FLIGHT CHECK) ---
+  // --- GLOBAL SGC & AUDIT RECOVERY (PRE-FLIGHT CHECK) ---
   static async getPendingSyncCount(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 1. Check if they even have webhooks configured
-      const activeEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
-      if (activeEndpoints.length === 0) {
-        return res.status(400).json({ error: 'No active webhook endpoints found. Please register a webhook URL before syncing.' });
-      }
-
-      // 2. Check for recent dead-letters or standard event failures
+      // 1. Pre-flight Identies
       const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
+      const syncTargetUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
 
-      // 🚀 THE RECONCILIATION OVERRIDE:
-      // If standard webhooks are failing, we cannot trust the delta. Force full reconciliation count.
-      let syncTargetUsers;
-      if (isClientServerDown) {
-        syncTargetUsers = await QueryService.getUsersByTenant(tenantId);
-      } else {
-        syncTargetUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
-      }
+      // 2. Pre-flight Dead-Letters (Audits, Roles, etc.)
+      const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
+
+      // Sum the total pending actions
+      const totalPending = syncTargetUsers.length + failedDeliveries.length;
 
       return res.json({
         success: true,
-        count: syncTargetUsers.length,
+        count: totalPending,
+        details: {
+          identities: syncTargetUsers.length,
+          deadLetters: failedDeliveries.length
+        },
         clientServerWarning: isClientServerDown
       });
     } catch (err) {
@@ -895,8 +905,8 @@ export class AdminController {
     }
   }
   
-  // --- GLOBAL SGC BATCH SYNC (EXECUTION) ---
-  static async syncAllPendingUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  // --- GLOBAL SGC & AUDIT RECOVERY (EXECUTION) ---
+  static async syncAllPendingData(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
@@ -911,61 +921,74 @@ export class AdminController {
         });
       }
 
-      const activeEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
-      if (activeEndpoints.length === 0) {
-        // Clear lock if we abort early so they aren't punished for a missing config
-        await redisClient.del(lockKey);
-        return res.status(400).json({ 
-          success: false, 
-          error: 'No active webhook endpoints found. Please register a webhook URL before syncing.' 
-        });
+      let dispatchedCount = 0;
+
+      // ==========================================
+      // PHASE 1: RECONCILE IDENTITIES
+      // ==========================================
+      const activeIdentityEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
+      
+      if (activeIdentityEndpoints.length > 0) {
+        const unsyncedUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
+        
+        for (const user of unsyncedUsers) {
+          const accessContext = await QueryService.getUserAccessContext(user.id, tenantId);
+          
+          const syncPayload = {
+            userId: user.id,
+            email: user.email,
+            firstName: user.first_name,
+            lastName: user.last_name,
+            status: user.workspace_status || user.status, 
+            roles: accessContext?.roles || [],
+            modules: accessContext?.modules || [],
+            isAdmin: user.is_tenant_admin || false
+          };
+
+          await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 2);
+          dispatchedCount++;
+        }
       }
 
-      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
+      // ==========================================
+      // PHASE 2: RESURRECT DEAD-LETTER EVENTS
+      // ==========================================
+      const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
 
-      // 🚀 THE RECONCILIATION OVERRIDE:
-      let unsyncedUsers;
-      if (isClientServerDown) {
-        unsyncedUsers = await QueryService.getUsersByTenant(tenantId);
-      } else {
-        unsyncedUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
+      for (const delivery of failedDeliveries) {
+        // Reset the attempts ledger in the database
+        await QueryService.resetDeliveryLog(delivery.id);
+        
+        // Use the clean abstraction layer!
+        await EventDispatcherService.resurrect(
+          tenantId,
+          delivery.event_type,
+          delivery.payload,
+          delivery.endpoint_id,
+          delivery.id,
+          3 // Priority 3
+        );
+        dispatchedCount++;
       }
 
-      // ✨ EARLY EXIT: If everything is already synced, prevent redundancy!
-      if (unsyncedUsers.length === 0) {
-        await redisClient.del(lockKey); // Free the lock since we didn't do any heavy lifting
+      // ✨ EARLY EXIT
+      if (dispatchedCount === 0) {
+        await redisClient.del(lockKey); 
         return res.json({
           success: true,
           count: 0,
           alreadySynced: true,
           clientServerWarning: false,
-          details: 'All workspace identity states are already fully synchronized. No redundant sync required.'
+          details: 'All state and audit data is fully synchronized. No redundant sync required.'
         });
       }
 
-      let dispatchedCount = 0;
-
-      // Dispatch payloads for the target set
-      for (const user of unsyncedUsers) {
-        const accessContext = await QueryService.getUserAccessContext(user.id, tenantId);
-        
-        const syncPayload = {
-          userId: user.id,
-          email: user.email,
-          status: user.workspace_status || user.status, 
-          roles: accessContext?.roles || [],
-          modules: accessContext?.modules || [],
-          isAdmin: user.is_tenant_admin || false
-        };
-
-        await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 2);
-        dispatchedCount++;
-      }
+      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
 
       await QueryService.logEvent(
         tenantId,
         req.user?.userId || null,
-        'GLOBAL_SGC_SYNC_TRIGGERED',
+        'GLOBAL_STATE_RECOVERY_TRIGGERED',
         req.ip || '127.0.0.1',
         req.headers['user-agent'] || 'unknown',
         { count: dispatchedCount, serverDownWarning: isClientServerDown }
@@ -975,11 +998,11 @@ export class AdminController {
         success: true, 
         count: dispatchedCount,
         details: isClientServerDown 
-          ? `Queued ${dispatchedCount} state recovery payloads. ⚠️ Warning: Recent webhook deliveries to this tenant have failed. Payloads will retry automatically.`
-          : `Successfully queued state synchronization payloads for ${dispatchedCount} workspace personnel.` 
+          ? `Queued ${dispatchedCount} recovery payloads. ⚠️ Warning: Recent webhook deliveries to this tenant have failed. Payloads will retry automatically.`
+          : `Successfully queued ${dispatchedCount} state and event payloads for delivery.` 
       });
     } catch (err) {
       next(err);
     }
-  }
+  }  
 }

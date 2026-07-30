@@ -19,5 +19,19 @@ services:
       - "6380:6379"
     restart: unless-stopped
 
+  sandbox-postgres:
+    image: postgres:16-alpine
+    container_name: sandbox-postgres
+    environment:
+      POSTGRES_USER: sandbox_admin
+      POSTGRES_PASSWORD: sandbox_password
+      POSTGRES_DB: sandbox_audit_db
+    ports:
+      - "5435:5432"
+    volumes:
+      - sandbox-pgdata:/var/lib/postgresql/data
+    restart: unless-stopped  
+
 volumes:
   pgdata:
+  sandbox-pgdata:

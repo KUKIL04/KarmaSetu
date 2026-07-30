@@ -1,15 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { SuperAdminAPI } from '../../api/superadmin.api';
-import { Shield, Zap, Users, Save, Server, Palette, Key, Globe, Loader2, DollarSign, Activity, Plus, X } from 'lucide-react';
+import { Shield, Users, Save, Server, Palette, Webhook, Loader2, DollarSign, Activity, Plus, X } from 'lucide-react';
 
 const FEATURE_META: Record<string, { label: string, icon: any }> = {
   unlimitedMau: { label: 'Unlimited Active Users', icon: Users },
   unlimitedApi: { label: 'Unlimited API Calls', icon: Server },
   customTheme: { label: 'White-label Custom Branding', icon: Palette },
-  customDomains: { label: 'Custom Domain Routing', icon: Globe },
   advancedRbac: { label: 'Custom RBAC Engine', icon: Shield },
-  ssoIntegration: { label: 'Enterprise SSO (SAML/OIDC)', icon: Key },
-  microOverages: { label: 'Pay-as-you-go Overages', icon: Zap },
+  webhooksIntegration: { label: 'Event Webhooks & Sync', icon: Webhook }, // <--- ADDED HERE
 };
 
 export default function FeatureFlags() {

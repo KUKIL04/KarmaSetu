@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     port: 4000,
     host: true,
+    allowedHosts: true,
     fs: {
       // Allow serving files from two levels up (the workspace root)
       allow: ['../..']

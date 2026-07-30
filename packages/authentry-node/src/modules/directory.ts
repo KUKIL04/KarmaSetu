@@ -15,6 +15,14 @@ export class DirectoryModule {
     return response.data;
   }
 
+  /**
+   * Fetch complete user profile and assigned RBAC modules/roles via S2S API
+   */
+  async getUser(userId: string) {
+    const response = await this.http.client.get(`/s2s/directory/users/${userId}`);
+    return response.data.user;
+  }
+
   // Fetch security and audit logs directly into the client's internal dashboard
   async getAuditLogs(limit: number = 50) {
     const response = await this.http.client.get(`/s2s/directory/audit-logs?limit=${limit}`);

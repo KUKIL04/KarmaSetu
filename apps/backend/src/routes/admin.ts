@@ -139,7 +139,6 @@ router.get('/settings',
 
 router.put('/settings', 
   (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireFeature('customTheme')(req as any, res, next),
   (req, res, next) => AdminController.updateTenantSettings(req as any, res, next)
 );
 
@@ -192,24 +191,28 @@ router.post('/billing/upgrade',
 router.post('/webhooks', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
   (req, res, next) => AdminController.registerWebhook(req as any, res, next)
 );
 
 router.get('/webhooks', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
   (req, res, next) => AdminController.getWebhooks(req as any, res, next)
 );
 
 router.delete('/webhooks/:id', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
   (req, res, next) => AdminController.deleteWebhook(req as any, res, next)
 );
 
 router.get('/directory/sync-pending', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
   (req, res, next) => AdminController.getPendingSyncCount(req as any, res, next)
 );
 
@@ -217,7 +220,8 @@ router.get('/directory/sync-pending',
 router.post('/directory/sync-pending', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.syncAllPendingUsers(req as any, res, next)
+  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
+  (req, res, next) => AdminController.syncAllPendingData(req as any, res, next)
 );
 
 export default router;

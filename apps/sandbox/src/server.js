@@ -3,53 +3,18 @@ import cookieParser from 'cookie-parser';
 import { CONFIG } from './config/constants.js';
 import { requireAuth } from './middlewares/requireAuth.js';
 import { AuthController } from './controllers/auth.controller.js';
-import { PortalController } from './controllers/portal.controller.js'; // The new controller
+import { PortalController } from './controllers/portal.controller.js';
+import { WebhookController } from './controllers/webhook.controller.js';
 import { authentry } from './services/authentry.service.js';
 
 const app = express();
 
-// ---> WEBHOOK RECEIVER <---
-app.post('/api/webhooks/authentry', express.raw({ type: 'application/json' }), authentry.webhooks.expressHandler((event, data) => {
-  console.log(`🚨 Webhook Received: ${event}`);
-  
-  switch (event) {
-    // --- RED EVENTS (Hard Block) ---
-    case 'user.session.revoked':
-    case 'user.password_reset.forced':
-      if (data?.userId) authentry.auth.blockUserLocally(data.userId);
-      break;
-
-    case 'user.status.updated':
-      if (data?.userId) {
-        if (data.status === 'SUSPENDED') authentry.auth.blockUserLocally(data.userId);
-        else if (data.status === 'ACTIVE') authentry.auth.unblockUserLocally(data.userId);
-      }
-      break;
-
-    // --- YELLOW EVENTS (Soft Sync) ---
-    case 'user.role.granted':
-    case 'user.role.revoked':
-    case 'user.module.granted':
-    case 'user.module.revoked':
-      // Support single userId or an array of userIds (Bulk operations)
-      const targetUsers = data?.userIds || (data?.userId ? [data.userId] : []);
-      targetUsers.forEach(id => {
-        authentry.auth.markSessionStale(id);
-        console.log(`🔄 Flagged user ${id} for silent role sync.`);
-      });
-      break;
-
-    // --- AUDIT LOGS ---
-    case 'audit.log.batch':
-      // To answer your question: In a real app, you wouldn't ignore these.
-      // You would do something like: await db.insert(data.logs).into('client_audit_table');
-      console.log(`📦 Received batch of ${data?.count || 0} audit logs for internal storage.`);
-      break;
-
-    default:
-      console.log(`ℹ️ Event '${event}' acknowledged.`);
-  }
-}));
+// ---> WEBHOOK RECEIVER (Delegated to Controller) <---
+app.post(
+  '/api/webhooks/authentry', 
+  express.raw({ type: 'application/json' }), 
+  authentry.webhooks.expressHandler(WebhookController.handleEvent)
+);
 
 app.use(cookieParser());
 app.use(express.json()); 
@@ -63,6 +28,17 @@ app.get('/logout', AuthController.logout);
 // --- Protected Quantum Ecom Routes ---
 app.get('/portal/dashboard', requireAuth, PortalController.getDashboard);
 app.post('/portal/invite', requireAuth, PortalController.inviteEmployee);
+// --- Core HR Directory SDK Routes ---
+app.post('/portal/directory/:userId/suspend', requireAuth, PortalController.suspendEmployee);
+app.post('/portal/directory/:userId/sync', requireAuth, PortalController.syncEmployee);
+app.get('/portal/directory/:userId/live', requireAuth, PortalController.fetchLiveEmployeeState);
+
+app.post('/portal/products', requireAuth, PortalController.createProduct);
+app.delete('/portal/products/:productId', requireAuth, PortalController.deleteProduct);
+app.post('/portal/orders', requireAuth, PortalController.createOrder);
+app.post('/portal/orders/:orderId/process', requireAuth, PortalController.processOrder);
+app.post('/portal/orders/:orderId/cancel', requireAuth, PortalController.cancelOrder);
+app.delete('/portal/orders/:orderId', requireAuth, PortalController.deleteOrder);
 
 app.listen(CONFIG.PORT, () => {
   console.log(`📦 Quantum Ecom App running on http://localhost:${CONFIG.PORT}`);

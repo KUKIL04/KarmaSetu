@@ -666,29 +666,69 @@ export class QueryService {
 
   static async getUnsyncedUsersForTenant(tenantId: string) {
     const query = `
-      WITH LastSyncState AS (
+      WITH LastHealingSync AS (
+        -- 1. Find the most recent successful sync (OR a fresh in-transit sync)
         SELECT 
           dl.payload->>'userId' AS sync_user_id,
-          MAX(dl.created_at) AS last_sync_time,
-          (array_agg(dl.status ORDER BY dl.created_at DESC))[1] AS last_status
+          MAX(dl.created_at) AS healed_at
         FROM webhook_delivery_logs dl
         JOIN webhook_endpoints we ON dl.endpoint_id = we.id
-        WHERE we.tenant_id = $1 AND dl.event_type = 'identity.sync.forced'
+        WHERE we.tenant_id = $1 
+          AND dl.event_type = 'identity.sync.forced' 
+          -- Including attempts = 0 allows the UI counter to instantly drop to 0 
+          -- when an admin clicks 'Sync' (preventing queue spamming).
+          AND (dl.status = 'SUCCESS' OR (dl.status = 'PENDING' AND dl.attempts = 0))
         GROUP BY dl.payload->>'userId'
       )
-      SELECT u.*, wm.status as workspace_status, wm.is_tenant_admin
+      SELECT DISTINCT u.*, wm.status as workspace_status, wm.is_tenant_admin
       FROM users u
       JOIN workspace_memberships wm ON u.id = wm.user_id
-      LEFT JOIN LastSyncState lss ON u.id::text = lss.sync_user_id
+      
+      -- 2. Hunt for ANY failed or struggling webhook that targets this user
+      JOIN webhook_delivery_logs dl ON dl.endpoint_id IN (SELECT id FROM webhook_endpoints WHERE tenant_id = $1)
+      LEFT JOIN LastHealingSync lhs ON u.id::text = lhs.sync_user_id
+      
       WHERE wm.tenant_id = $1
+        -- Must be an active fault (Dead letter OR retrying queue item)
+        AND (dl.status = 'FAILED' OR (dl.status = 'PENDING' AND dl.attempts > 0))
+        
+        -- Matches single-user events (userId) OR bulk events (userIds array)
         AND (
-          lss.sync_user_id IS NULL 
-          OR lss.last_status IN ('FAILED', 'PENDING') -- FIX: Catch active dead-letters and retries
-          OR u.updated_at > lss.last_sync_time 
+          dl.payload->>'userId' = u.id::text 
+          OR (
+            dl.payload->'userIds' IS NOT NULL 
+            AND dl.payload->'userIds' @> jsonb_build_array(u.id::text)
+          )
         )
+        
+        -- 3. CRITICAL: The failure must have occurred AFTER the last time we healed them
+        AND dl.created_at > COALESCE(lhs.healed_at, '1970-01-01'::timestamptz)
+    `;
+    
+    const res = await pool.query(query, [tenantId]);
+    return res.rows;
+  }
+
+  // --- DEAD-LETTER RECOVERY ---
+
+  static async getFailedWebhookDeliveries(tenantId: string) {
+    const query = `
+      SELECT wdl.id, wdl.event_type, wdl.payload, wdl.endpoint_id
+      FROM webhook_delivery_logs wdl
+      JOIN webhook_endpoints we ON wdl.endpoint_id = we.id
+      WHERE we.tenant_id = $1 AND wdl.status = 'FAILED'
     `;
     const res = await pool.query(query, [tenantId]);
     return res.rows;
+  }
+
+  static async resetDeliveryLog(logId: string) {
+    const query = `
+      UPDATE webhook_delivery_logs
+      SET status = 'PENDING', attempts = 0, next_retry_at = NULL
+      WHERE id = $1
+    `;
+    await pool.query(query, [logId]);
   }
 
   static async pruneWebhookLedger() {

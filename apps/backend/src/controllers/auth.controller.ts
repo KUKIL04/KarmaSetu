@@ -233,8 +233,16 @@ export class AuthController {
             isValidRedirect = true;
           } 
           // Allow the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
-            isValidRedirect = true;
+          else if (tenantSettings?.custom_domain) {
+            // Normalize the saved domain to guarantee we are only comparing hostnames
+            const rawSavedDomain = tenantSettings.custom_domain;
+            const normalizedSavedHost = new URL(
+              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
+            ).hostname;
+
+            if (redirectHost === normalizedSavedHost) {
+              isValidRedirect = true;
+            }
           }
         } catch (e) {
           return res.status(400).json({ error: 'Malformed redirect URI.' });
@@ -360,8 +368,16 @@ export class AuthController {
             isValidRedirect = true;
           } 
           // Allow the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
-            isValidRedirect = true;
+          else if (tenantSettings?.custom_domain) {
+            // Normalize the saved domain to guarantee we are only comparing hostnames
+            const rawSavedDomain = tenantSettings.custom_domain;
+            const normalizedSavedHost = new URL(
+              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
+            ).hostname;
+
+            if (redirectHost === normalizedSavedHost) {
+              isValidRedirect = true;
+            }
           }
         } catch (e) {
           return res.status(400).json({ error: 'Malformed redirect URI.' });

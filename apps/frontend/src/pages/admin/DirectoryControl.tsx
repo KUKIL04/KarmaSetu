@@ -89,7 +89,7 @@ export default function DirectoryControl() {
 
   return (
     <div className="w-full pb-12 relative">
-      {/* 🚀 FLAWLESS STICKY HEADER */}
+      {/* STICKY HEADER */}
       <div className="sticky top-0 z-40 px-4 sm:px-8 lg:px-12 py-4 lg:py-6 bg-white/80 backdrop-blur-xl border-b border-slate-200/60 shadow-sm supports-[backdrop-filter]:bg-white/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-800 tracking-tight">Users Control</h1>
@@ -239,13 +239,19 @@ export default function DirectoryControl() {
               {modal.type === 'SGC_SYNC' && !modal.isPreFlightLoading && modal.preFlightData && !modal.syncDetails && (
                 <div className="text-center py-2 space-y-3 w-full">
                   <div className="text-3xl font-extrabold text-slate-800">{modal.preFlightData.count}</div>
-                  <div className="text-slate-700 font-bold uppercase tracking-widest text-xs">{modal.preFlightData.count === 0 ? 'Directory Up To Date' : 'Unsynced States Detected'}</div>
+                  <div className="text-slate-700 font-bold uppercase tracking-widest text-xs">
+                    {modal.preFlightData.count === 0 ? 'Everything Up To Date' : 'Unsynced Data Detected'}
+                  </div>
                   {modal.preFlightData.isDown && (
                     <p className="text-xs p-3 rounded-xl font-medium bg-red-50 text-red-600 border border-red-200 mt-2 text-left flex items-start">
                       <AlertTriangle className="w-4 h-4 mr-2 shrink-0 mt-0.5" /> Warning: Recent webhook deliveries have failed. The target server may be unreachable.
                     </p>
                   )}
-                  <p className="text-xs text-slate-500 mt-2 font-medium">{modal.preFlightData.count > 0 ? 'Are you sure you want to enqueue payloads for these identities?' : 'All workspace identity states are already fully synchronized.'}</p>
+                  <p className="text-xs text-slate-500 mt-2 font-medium">
+                    {modal.preFlightData.count > 0 
+                      ? 'This will reconcile missing identities and replay all stranded dead-letter events (including Audit Logs).' 
+                      : 'All workspace identity states and audit logs are fully synchronized.'}
+                  </p>
                 </div>
               )}
               {modal.type === 'SGC_SYNC' && modal.syncDetails?.isError && (

@@ -1,19 +1,21 @@
 import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from './auth.js';
+import { ApiKeyRequest } from './api-key.js';
 import { QueryService } from '../services/query.service.js';
 import { redisClient } from '../db/redis.js';
 
 export const requireFeature = (featureKey: string) => {
-  return async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  return async (req: AuthenticatedRequest | ApiKeyRequest, res: Response, next: NextFunction) => {
     try {
-      const tenantId = req.user?.tenantId;
+      const tenantId = (req as AuthenticatedRequest).user?.tenantId || (req as ApiKeyRequest).tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
       // SuperAdmins bypass tier restrictions to manage the platform
-      if (req.user?.isAdmin && tenantId === 'SYSTEM') {
+      const isAdmin = (req as AuthenticatedRequest).user?.isAdmin;
+      if (isAdmin && tenantId === 'SYSTEM') {
         return next();
       }
-
+      
       // High-performance Redis caching (optional but recommended)
       const cacheKey = `entitlement:${tenantId}:${featureKey}`;
       const cachedResult = await redisClient.get(cacheKey);
