@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { InputField } from '../../components/ui/InputField';
 import { Link as LinkIcon, Check, Copy, Loader2, UserCheck, X, AlertTriangle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { FeatureLockBanner } from '../../components/ui/FeatureLockBanner';
 
 export default function ProvisioningManager() {
+  const navigate = useNavigate();
+  const [mauUsage, setMauUsage] = useState<{current: number, max: number | null} | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteExpireHours, setInviteExpireHours] = useState(24);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -25,13 +29,30 @@ export default function ProvisioningManager() {
   const fetchData = async () => {
     setIsLoadingQueue(true);
     try {
-      const [usersRes, modulesRes, rolesRes, invitesRes] = await Promise.all([
-        AdminAPI.getUsers().catch(() => []), AdminAPI.getModules().catch(() => []), AdminAPI.getRoles().catch(() => []), AdminAPI.getPendingInvitations().catch(() => [])
+      const [usersRes, modulesRes, rolesRes, invitesRes, billingRes] = await Promise.all([
+        AdminAPI.getUsers().catch(() => []), 
+        AdminAPI.getModules().catch(() => []), 
+        AdminAPI.getRoles().catch(() => []), 
+        AdminAPI.getPendingInvitations().catch(() => []),
+        AdminAPI.getBillingStatus().catch(() => null)
       ]);
-      setUsers(Array.isArray(usersRes) ? usersRes : []); setModules(Array.isArray(modulesRes) ? modulesRes : []);
-      setRoles(Array.isArray(rolesRes) ? rolesRes : []); setPendingInvitations(Array.isArray(invitesRes) ? invitesRes : []);
-    } catch (err) { notify('error', 'Failed to fetch provisioning data.'); } finally { setIsLoadingQueue(false); }
+      
+      setUsers(Array.isArray(usersRes) ? usersRes : []); 
+      setModules(Array.isArray(modulesRes) ? modulesRes : []);
+      setRoles(Array.isArray(rolesRes) ? rolesRes : []); 
+      setPendingInvitations(Array.isArray(invitesRes) ? invitesRes : []);
+      
+      if (billingRes?.usage?.mau) {
+        setMauUsage(billingRes.usage.mau);
+      }
+    } catch (err) { 
+      notify('error', 'Failed to fetch provisioning data.'); 
+    } finally { 
+      setIsLoadingQueue(false); 
+    }
   };
+
+  const isLimitReached = mauUsage?.max !== null && (mauUsage?.current || 0) >= (mauUsage?.max || 0);
 
   const notify = (type: 'success' | 'error', text: string) => { setMessage({ type, text }); setTimeout(() => setMessage({ type: '', text: '' }), 5000); };
 
@@ -101,26 +122,42 @@ export default function ProvisioningManager() {
               <div className="p-2 bg-lightgray rounded-lg mr-3 shadow-inner"><LinkIcon className="w-5 h-5 text-gamboge-600 shrink-0" /></div>
               Generate Invitation
             </h2>
-            <form onSubmit={handleGenerateInvite} className="space-y-4 flex-grow w-full">
-              {/* Stacked on small mobile, row on slightly larger screens */}
-              <div className="flex flex-col sm:flex-row gap-4 w-full">
-                <div className="flex-1 w-full">
-                  <InputField label="Employee Email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required />
-                </div>
-                <div className="w-full sm:w-1/3 shrink-0">
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Expiry</label>
-                  <select value={inviteExpireHours} onChange={(e) => setInviteExpireHours(Number(e.target.value))} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-gamboge-500">
-                    <option value={12}>12 Hours</option>
-                    <option value={24}>24 Hours</option>
-                    <option value={48}>48 Hours</option>
-                    <option value={168}>7 Days</option>
-                  </select>
-                </div>
+
+            {/* Inject the Upsell Banner if Quota is Maxed */}
+            {isLimitReached && mauUsage && (
+              <div className="mb-6 relative z-20">
+                <FeatureLockBanner 
+                  title="User Limit Reached" 
+                  description={`Your workspace has reached the limit of ${mauUsage.max} active users. Upgrade to invite more personnel.`}
+                  requiredTier="Premium"
+                  layout="col"
+                  onUpgrade={() => navigate('/admin/billing')}
+                />
               </div>
-              <button type="submit" disabled={isGenerating || !inviteEmail} className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50">
-                {isGenerating ? <><Loader2 className="w-5 h-5 animate-spin mr-2 shrink-0" /> Dispatching...</> : 'Create Secure Link'}
-              </button>
-            </form>
+            )}
+
+            <div className={`transition-all duration-300 w-full ${isLimitReached ? 'opacity-40 pointer-events-none grayscale-[50%]' : ''}`}>  
+              <form onSubmit={handleGenerateInvite} className="space-y-4 flex-grow w-full">
+                {/* Stacked on small mobile, row on slightly larger screens */}
+                <div className="flex flex-col sm:flex-row gap-4 w-full">
+                  <div className="flex-1 w-full">
+                    <InputField label="Employee Email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required />
+                  </div>
+                  <div className="w-full sm:w-1/3 shrink-0">
+                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Expiry</label>
+                    <select value={inviteExpireHours} onChange={(e) => setInviteExpireHours(Number(e.target.value))} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-gamboge-500">
+                      <option value={12}>12 Hours</option>
+                      <option value={24}>24 Hours</option>
+                      <option value={48}>48 Hours</option>
+                      <option value={168}>7 Days</option>
+                    </select>
+                  </div>
+                </div>
+                <button type="submit" disabled={isGenerating || !inviteEmail} className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50">
+                  {isGenerating ? <><Loader2 className="w-5 h-5 animate-spin mr-2 shrink-0" /> Dispatching...</> : 'Create Secure Link'}
+                </button>
+              </form>
+            </div>  
 
             {generatedLink && (
               <div className="mt-6 p-4 sm:p-5 inner-depth rounded-2xl animate-in fade-in slide-in-from-top-4 w-full">

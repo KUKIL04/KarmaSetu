@@ -1,8 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { ShieldCheck, Users, Loader2, ShieldMinus, Search, Plus, Key, X, CheckSquare, AlertTriangle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { FeatureLockBanner } from '../../components/ui/FeatureLockBanner';
 
 export default function RolesManager() {
+  const navigate = useNavigate();
+  const [isRbacLocked, setIsRbacLocked] = useState(false);
+
   const [roles, setRoles] = useState<any[]>([]);
   const [selectedRole, setSelectedRole] = useState<any | null>(null);
   const [assignedUsers, setAssignedUsers] = useState<any[]>([]);
@@ -28,7 +33,15 @@ export default function RolesManager() {
   useEffect(() => {
     const fetchRoles = async () => {
       try {
-        const res = await AdminAPI.getRoles();
+        const [res, billingRes] = await Promise.all([
+          AdminAPI.getRoles(),
+          AdminAPI.getBillingStatus().catch(() => null) // Fetch billing state concurrently
+        ]);
+        
+        if (billingRes && billingRes.subscription.tier_rank < 10) {
+          setIsRbacLocked(true);
+        }
+
         const data = Array.isArray(res) ? res : [];
         setRoles(data);
         if (data.length > 0) handleSelectRole(data[0]);
@@ -132,13 +145,25 @@ export default function RolesManager() {
       </div>
 
       <div className="px-4 sm:px-8 lg:px-12 mt-8 max-w-7xl mx-auto space-y-8">
+        {/* Inject Banner at the top of the container */}
+        {isRbacLocked && (
+          <div className="mb-2 relative z-20">
+            <FeatureLockBanner 
+              title="Advanced RBAC is Locked" 
+              description="Upgrade your workspace to define custom roles, map granular permissions, and enforce strict access controls."
+              requiredTier="Premium"
+              onUpgrade={() => navigate('/admin/billing')}
+            />
+          </div>
+        )}
+
         {message.text && (
           <div className={`px-4 py-3 rounded-2xl text-sm font-bold uppercase tracking-widest ${message.type === 'error' ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'}`}>
             {message.text}
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
+        <div className={`grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8 transition-all duration-300 ${isRbacLocked ? 'opacity-40 pointer-events-none grayscale-[50%]' : ''}`}>
           
           <div className="lg:col-span-1 space-y-4">
             <div className="flex items-center mb-6 pl-2">

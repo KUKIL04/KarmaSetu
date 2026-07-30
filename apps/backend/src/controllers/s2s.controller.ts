@@ -167,6 +167,8 @@ export class S2SController {
       const syncPayload = {
         userId: userRecord.id,
         email: userRecord.email,
+        firstName: userRecord.first_name,
+        lastName: userRecord.last_name,
         status: userRecord.status, // ACTIVE, SUSPENDED, PENDING
         roles: accessContext.roles,
         modules: accessContext.modules,
@@ -181,6 +183,42 @@ export class S2SController {
       return res.json({ 
         success: true, 
         message: 'State Generation & Consolidation (SGC) dispatched to registered webhooks.' 
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async getUserDetails(req: ApiKeyRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.tenantId as string;
+      const userId = req.params.userId as string;
+
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+      if (!userId) return res.status(400).json({ error: 'User ID parameter is required' });
+
+      // 1. Fetch user base record
+      const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
+      if (!userRecord) {
+        return res.status(404).json({ error: 'User not found in this workspace directory.' });
+      }
+
+      // 2. Aggregate Roles & Modules
+      const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
+
+      // 3. Return aggregated S2S user object
+      return res.json({
+        success: true,
+        user: {
+          id: userRecord.id,
+          email: userRecord.email,
+          firstName: userRecord.first_name,
+          lastName: userRecord.last_name,
+          status: userRecord.status,
+          isAdmin: userRecord.is_tenant_admin,
+          roles: accessContext.roles,
+          modules: accessContext.modules
+        }
       });
     } catch (err) {
       next(err);

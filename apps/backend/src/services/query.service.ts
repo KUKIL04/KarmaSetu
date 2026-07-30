@@ -666,29 +666,69 @@ export class QueryService {
 
   static async getUnsyncedUsersForTenant(tenantId: string) {
     const query = `
-      WITH LastSyncState AS (
+      WITH LastHealingSync AS (
+        -- 1. Find the most recent successful sync (OR a fresh in-transit sync)
         SELECT 
           dl.payload->>'userId' AS sync_user_id,
-          MAX(dl.created_at) AS last_sync_time,
-          (array_agg(dl.status ORDER BY dl.created_at DESC))[1] AS last_status
+          MAX(dl.created_at) AS healed_at
         FROM webhook_delivery_logs dl
         JOIN webhook_endpoints we ON dl.endpoint_id = we.id
-        WHERE we.tenant_id = $1 AND dl.event_type = 'identity.sync.forced'
+        WHERE we.tenant_id = $1 
+          AND dl.event_type = 'identity.sync.forced' 
+          -- Including attempts = 0 allows the UI counter to instantly drop to 0 
+          -- when an admin clicks 'Sync' (preventing queue spamming).
+          AND (dl.status = 'SUCCESS' OR (dl.status = 'PENDING' AND dl.attempts = 0))
         GROUP BY dl.payload->>'userId'
       )
-      SELECT u.*, wm.status as workspace_status, wm.is_tenant_admin
+      SELECT DISTINCT u.*, wm.status as workspace_status, wm.is_tenant_admin
       FROM users u
       JOIN workspace_memberships wm ON u.id = wm.user_id
-      LEFT JOIN LastSyncState lss ON u.id::text = lss.sync_user_id
+      
+      -- 2. Hunt for ANY failed or struggling webhook that targets this user
+      JOIN webhook_delivery_logs dl ON dl.endpoint_id IN (SELECT id FROM webhook_endpoints WHERE tenant_id = $1)
+      LEFT JOIN LastHealingSync lhs ON u.id::text = lhs.sync_user_id
+      
       WHERE wm.tenant_id = $1
+        -- Must be an active fault (Dead letter OR retrying queue item)
+        AND (dl.status = 'FAILED' OR (dl.status = 'PENDING' AND dl.attempts > 0))
+        
+        -- Matches single-user events (userId) OR bulk events (userIds array)
         AND (
-          lss.sync_user_id IS NULL 
-          OR lss.last_status IN ('FAILED', 'PENDING') -- FIX: Catch active dead-letters and retries
-          OR u.updated_at > lss.last_sync_time 
+          dl.payload->>'userId' = u.id::text 
+          OR (
+            dl.payload->'userIds' IS NOT NULL 
+            AND dl.payload->'userIds' @> jsonb_build_array(u.id::text)
+          )
         )
+        
+        -- 3. CRITICAL: The failure must have occurred AFTER the last time we healed them
+        AND dl.created_at > COALESCE(lhs.healed_at, '1970-01-01'::timestamptz)
+    `;
+    
+    const res = await pool.query(query, [tenantId]);
+    return res.rows;
+  }
+
+  // --- DEAD-LETTER RECOVERY ---
+
+  static async getFailedWebhookDeliveries(tenantId: string) {
+    const query = `
+      SELECT wdl.id, wdl.event_type, wdl.payload, wdl.endpoint_id
+      FROM webhook_delivery_logs wdl
+      JOIN webhook_endpoints we ON wdl.endpoint_id = we.id
+      WHERE we.tenant_id = $1 AND wdl.status = 'FAILED'
     `;
     const res = await pool.query(query, [tenantId]);
     return res.rows;
+  }
+
+  static async resetDeliveryLog(logId: string) {
+    const query = `
+      UPDATE webhook_delivery_logs
+      SET status = 'PENDING', attempts = 0, next_retry_at = NULL
+      WHERE id = $1
+    `;
+    await pool.query(query, [logId]);
   }
 
   static async pruneWebhookLedger() {
@@ -769,5 +809,79 @@ export class QueryService {
       VALUES ($1, $2, $3)
     `;
     await pool.query(query, [actorId, action, ipAddress]);
+  }
+
+  // --- ENTITLEMENT ENGINE ---
+
+  /**
+   * Checks if a tenant's subscription tier satisfies the minimum required tier for a feature.
+   * Returns an object containing access status and the required plan if denied.
+   */
+  static async checkTenantEntitlement(tenantId: string, featureKey: string) {
+    const query = `
+      WITH TenantPlan AS (
+        SELECT pd.tier_rank, pd.name as plan_name 
+        FROM tenant_subscriptions ts
+        JOIN plan_definitions pd ON ts.plan_code = pd.code
+        WHERE ts.tenant_id = $1
+      ),
+      FeatureReq AS (
+        SELECT pd.tier_rank as req_rank, pd.name as req_plan_name, ff.is_globally_enabled
+        FROM feature_flags ff
+        JOIN plan_definitions pd ON ff.min_plan_code = pd.code
+        WHERE ff.feature_key = $2
+      )
+      SELECT 
+        (SELECT tier_rank FROM TenantPlan) as tenant_rank,
+        (SELECT req_rank FROM FeatureReq) as required_rank,
+        (SELECT req_plan_name FROM FeatureReq) as required_plan_name,
+        (SELECT is_globally_enabled FROM FeatureReq) as is_globally_enabled
+    `;
+
+    const res = await pool.query(query, [tenantId, featureKey]);
+    const data = res.rows[0];
+
+    // Safe fallback if data is missing (e.g., feature flag doesn't exist)
+    if (!data || data.required_rank === null) {
+      return { isAllowed: false, reason: 'FEATURE_NOT_FOUND' };
+    }
+
+    if (!data.is_globally_enabled) {
+      return { isAllowed: false, reason: 'FEATURE_DISABLED_GLOBALLY' };
+    }
+
+    const isAllowed = (data.tenant_rank || 0) >= data.required_rank;
+
+    return {
+      isAllowed,
+      reason: isAllowed ? 'ACCESS_GRANTED' : 'UPGRADE_REQUIRED',
+      requiredPlan: data.required_plan_name
+    };
+  }
+
+  // --- QUOTA ENFORCEMENT ENGINE ---
+
+  static async getTenantMauQuota(tenantId: string) {
+    const query = `
+      SELECT 
+        (SELECT COUNT(*)::int FROM workspace_memberships WHERE tenant_id = $1 AND status IN ('ACTIVE', 'PENDING')) as current_usage,
+        pd.max_mau as max_allowed
+      FROM tenant_subscriptions ts
+      JOIN plan_definitions pd ON ts.plan_code = pd.code
+      WHERE ts.tenant_id = $1;
+    `;
+    const res = await pool.query(query, [tenantId]);
+    return res.rows[0];
+  }
+
+  static async getTenantApiQuota(tenantId: string) {
+    const query = `
+      SELECT pd.max_api_requests as max_allowed
+      FROM tenant_subscriptions ts
+      JOIN plan_definitions pd ON ts.plan_code = pd.code
+      WHERE ts.tenant_id = $1;
+    `;
+    const res = await pool.query(query, [tenantId]);
+    return res.rows[0];
   }
 }

@@ -1,168 +1,323 @@
-// apps/superadmin/src/pages/dashboard/FeatureFlags.tsx
-import React, { useState } from 'react';
-import { Shield, Zap, SlidersHorizontal, Users, Save, Server, Palette, Key, Globe } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { SuperAdminAPI } from '../../api/superadmin.api';
+import { Shield, Users, Save, Server, Palette, Webhook, Loader2, DollarSign, Activity, Plus, X } from 'lucide-react';
+
+const FEATURE_META: Record<string, { label: string, icon: any }> = {
+  unlimitedMau: { label: 'Unlimited Active Users', icon: Users },
+  unlimitedApi: { label: 'Unlimited API Calls', icon: Server },
+  customTheme: { label: 'White-label Custom Branding', icon: Palette },
+  advancedRbac: { label: 'Custom RBAC Engine', icon: Shield },
+  webhooksIntegration: { label: 'Event Webhooks & Sync', icon: Webhook }, // <--- ADDED HERE
+};
 
 export default function FeatureFlags() {
-  const tenantStats = {
-    free: 142,
-    premium: 38
-  };
-
-  const [premiumPrice, setPremiumPrice] = useState(49);
+  const [plans, setPlans] = useState<any[]>([]);
+  const [features, setFeatures] = useState<any[]>([]);
+  const [originalFeatures, setOriginalFeatures] = useState<any[]>([]);
+  
+  const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState({ type: '', text: '' });
 
-  // LOGICAL FIX: A feature belongs to a single minimum tier ('free' or 'premium')
-  const [flags, setFlags] = useState({
-    unlimitedMau: { tier: 'premium', label: 'Unlimited Active Users', icon: Users },
-    unlimitedApi: { tier: 'premium', label: 'Unlimited API Calls', icon: Server },
-    customTheme: { tier: 'premium', label: 'White-label Custom Branding', icon: Palette },
-    customDomains: { tier: 'premium', label: 'Custom Domain Routing', icon: Globe },
-    advancedRbac: { tier: 'premium', label: 'Custom RBAC Engine', icon: Shield },
-    ssoIntegration: { tier: 'premium', label: 'Enterprise SSO (SAML/OIDC)', icon: Key },
-    microOverages: { tier: 'premium', label: 'Pay-as-you-go Overages', icon: Zap },
-  });
+  // Create Tier Modal State
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newPlan, setNewPlan] = useState({ code: '', name: '', price: 0, maxMau: '', maxApi: '', rank: 10 });
 
-  const setFeatureTier = (featureKey: string, newTier: 'free' | 'premium') => {
-    setFlags(prev => ({
-      ...prev,
-      [featureKey]: {
-        ...prev[featureKey as keyof typeof flags],
-        tier: newTier
-      }
-    }));
+  useEffect(() => {
+    fetchMatrix();
+  }, []);
+
+  const fetchMatrix = async () => {
+    try {
+      setIsLoading(true);
+      const data = await SuperAdminAPI.getFeatureMatrix();
+      
+      // Safety fallback arrays in case database is empty
+      const fetchedPlans = Array.isArray(data.plans) ? data.plans : [];
+      const fetchedFeatures = Array.isArray(data.features) ? data.features : [];
+
+      setPlans(fetchedPlans);
+      setFeatures(fetchedFeatures);
+      setOriginalFeatures(JSON.parse(JSON.stringify(fetchedFeatures))); 
+    } catch (error) {
+      notify('error', 'Failed to load entitlement engine data. Check backend connection.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
-  const handleSave = () => {
+  const notify = (type: 'success' | 'error', text: string) => {
+    setMessage({ type, text });
+    setTimeout(() => setMessage({ type: '', text: '' }), 5000);
+  };
+
+  const handleFeatureChange = (featureKey: string, newPlanCode: string) => {
+    setFeatures(prev => prev.map(f => f.feature_key === featureKey ? { ...f, min_plan_code: newPlanCode } : f));
+  };
+
+  const handlePlanChange = (planCode: string, field: string, value: string) => {
+    setPlans(prev => prev.map(p => p.code === planCode ? { ...p, [field]: value } : p));
+  };
+
+  const handleCreatePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await SuperAdminAPI.createPlanDefinition({
+        code: newPlan.code.toUpperCase().replace(/\s+/g, '_'),
+        name: newPlan.name,
+        monthlyPriceUsd: newPlan.price,
+        maxMau: newPlan.maxMau ? parseInt(newPlan.maxMau) : null,
+        maxApiRequests: newPlan.maxApi ? parseInt(newPlan.maxApi) : null,
+        tierRank: newPlan.rank
+      });
+      notify('success', `Tier ${newPlan.name} created successfully.`);
+      setShowCreateModal(false);
+      fetchMatrix(); // Refresh everything
+    } catch (err: any) {
+      notify('error', err.response?.data?.error || 'Failed to create plan.');
+    }
+  };
+
+  const handleSaveAll = async () => {
     setIsSaving(true);
-    setTimeout(() => setIsSaving(false), 1000);
+    try {
+      // 1. Update Plans
+      for (const plan of plans) {
+        await SuperAdminAPI.updatePlanDefinition(plan.code, {
+          monthlyPriceUsd: parseFloat(plan.monthly_price_usd) || 0,
+          maxMau: plan.max_mau ? parseInt(plan.max_mau, 10) : null,
+          maxApiRequests: plan.max_api_requests ? parseInt(plan.max_api_requests, 10) : null,
+        });
+      }
+
+      // 2. Update Feature Flags
+      const changedFeatures = features.filter((f, idx) => f.min_plan_code !== originalFeatures[idx]?.min_plan_code);
+      await Promise.all(
+        changedFeatures.map(f => SuperAdminAPI.updateFeatureFlag(f.feature_key, f.min_plan_code))
+      );
+
+      setOriginalFeatures(JSON.parse(JSON.stringify(features)));
+      notify('success', 'Entitlement Engine synchronized successfully.');
+    } catch (error) {
+      notify('error', 'Failed to sync configurations.');
+    } finally {
+      setIsSaving(false);
+    }
   };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
+      </div>
+    );
+  }
+
+  const hasChanges = JSON.stringify(features) !== JSON.stringify(originalFeatures);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 text-[#0F172A] relative">
+    <div className="space-y-8 animate-in fade-in duration-500 text-white relative">
       
-      {/* Header Area */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-slate-300 pb-6 relative z-10">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-slate-800 pb-6">
         <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Feature Matrix</h1>
-          <p className="text-slate-500 mt-2 text-sm font-medium">
-            Configure platform capabilities across subscription tiers.
+          <h1 className="text-3xl font-extrabold tracking-tight">Entitlement Engine</h1>
+          <p className="text-slate-400 mt-2 text-sm font-medium">
+            Configure subscription limits, tier pricing, and feature mappings.
           </p>
         </div>
         
-        <button
-          onClick={handleSave}
-          disabled={isSaving}
-          className="flex items-center justify-center px-6 py-3 bg-[#0F172A] hover:bg-slate-300 text-[#FFFFFF] rounded-xl font-bold text-xs uppercase tracking-widest transition-all disabled:opacity-50 shadow-lg"
-        >
-          {isSaving ? <span className="animate-pulse">Deploying...</span> : <><Save className="w-4 h-4 mr-2" /> Deploy Changes</>}
-        </button>
-      </div>
-
-      {/* Top Metrics & Pricing Adjuster */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative z-10">
-        {/* Free Tier Stats */}
-        <div className="bg-[#F0F9FF] border border-[#BAE6FD] rounded-3xl p-6 shadow-sm">
-          <h3 className="text-xs font-bold text-[#0284C7] uppercase tracking-widest mb-1">Free Tier</h3>
-          <div className="flex items-end justify-between">
-            <span className="text-4xl font-black text-[#0C4A6E]">{tenantStats.free}</span>
-            <span className="text-sm font-bold text-[#0284C7] mb-1">Tenants</span>
-          </div>
-        </div>
-
-        {/* Premium Tier Stats */}
-        <div className="bg-[#FEFCE8] border border-[#FDE047] rounded-3xl p-6 shadow-sm">
-          <h3 className="text-xs font-bold text-[#D97706] uppercase tracking-widest mb-1">Premium Tier</h3>
-          <div className="flex items-end justify-between">
-            <span className="text-4xl font-black text-[#713F12]">{tenantStats.premium}</span>
-            <span className="text-sm font-bold text-[#D97706] mb-1">Tenants</span>
-          </div>
-        </div>
-
-        {/* Pricing Slider */}
-        <div className="bg-white/30 backdrop-blur-md border border-slate-200 rounded-3xl p-6 flex flex-col justify-center shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-xs font-bold text-slate-600 uppercase tracking-widest flex items-center">
-              <SlidersHorizontal className="w-4 h-4 mr-2" /> Base Price
-            </h3>
-            <span className="text-xl font-black text-[#0F172A]">${premiumPrice}/mo</span>
-          </div>
-          <input 
-            type="range" 
-            min="9" 
-            max="199" 
-            step="10"
-            value={premiumPrice} 
-            onChange={(e) => setPremiumPrice(Number(e.target.value))}
-            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-[#0F172A]"
-          />
-        </div>
-      </div>
-
-      {/* The Double-Bordered Glass Matrix Card */}
-      <div className="relative z-10 p-1 bg-white/20 backdrop-blur-xl rounded-[2rem] border-4 border-double border-slate-300 shadow-2xl">
-        <div className="bg-white/60 rounded-3xl overflow-hidden">
+        <div className="flex space-x-4">
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center justify-center px-6 py-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition-all"
+          >
+            <Plus className="w-4 h-4 mr-2" /> Add Tier
+          </button>
           
-          {/* Table Header */}
-          <div className="grid grid-cols-12 bg-slate-100/50 border-b border-slate-200 text-xs font-bold uppercase tracking-widest text-slate-600">
-            <div className="col-span-6 p-5">Platform Feature</div>
-            <div className="col-span-6 p-5 text-center">Access Control Level</div>
-          </div>
-
-          {/* Table Body */}
-          <div className="divide-y divide-slate-200/50">
-            {Object.entries(flags).map(([key, feature]) => {
-              const isFree = feature.tier === 'free';
-              
-              return (
-                <div key={key} className="grid grid-cols-12 hover:bg-white/20 transition-colors items-center">
-                  
-                  {/* Feature Name */}
-                  <div className="col-span-6 p-5 flex items-center">
-                    <div className="w-8 h-8 rounded-xl bg-white border border-slate-200 shadow-sm flex items-center justify-center mr-4 shrink-0">
-                      <feature.icon className="w-4 h-4 text-slate-500" />
-                    </div>
-                    <span className="font-bold text-sm text-[#dac9c6]">{feature.label}</span>
-                  </div>
-
-                  {/* Unified Segmented Toggle */}
-                  <div className="col-span-6 p-5 flex justify-center border-l border-slate-200/50">
-                    <div className="relative flex items-center bg-slate-200/70 p-1 rounded-2xl w-64 h-12 shadow-inner">
-                      
-                      {/* Background Sliding Indicator */}
-                      <div 
-                        className={`absolute top-1 bottom-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-md transition-all duration-300 ease-out ${
-                          isFree ? 'left-1' : 'left-[calc(50%+2px)]'
-                        }`}
-                      />
-
-                      {/* Free Option (Clickable Area) */}
-                      <button 
-                        onClick={() => setFeatureTier(key, 'free')}
-                        className={`relative z-10 flex-1 h-full flex items-center justify-center text-xs font-bold uppercase tracking-wider rounded-xl transition-colors ${
-                          isFree ? 'text-[#0284C7]' : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                      >
-                        Free & Up
-                      </button>
-
-                      {/* Premium Option (Clickable Area) */}
-                      <button 
-                        onClick={() => setFeatureTier(key, 'premium')}
-                        className={`relative z-10 flex-1 h-full flex items-center justify-center text-xs font-bold uppercase tracking-wider rounded-xl transition-colors ${
-                          !isFree ? 'text-[#D97706]' : 'text-slate-500 hover:text-slate-700'
-                        }`}
-                      >
-                        Premium Only
-                      </button>
-                    </div>
-                  </div>
-
-                </div>
-              );
-            })}
-          </div>
+          <button
+            onClick={handleSaveAll}
+            disabled={isSaving}
+            className="flex items-center justify-center px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition-all disabled:opacity-50"
+          >
+            {isSaving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />} 
+            Sync Engine
+          </button>
         </div>
       </div>
+
+      {message.text && (
+        <div className={`p-4 rounded-xl text-sm font-bold uppercase tracking-widest ${message.type === 'error' ? 'bg-red-950/50 text-red-400 border border-red-900' : 'bg-emerald-950/50 text-emerald-400 border border-emerald-900'}`}>
+          {message.text}
+        </div>
+      )}
+
+      {/* SECTION 1: PLAN LIMITS & QUOTAS */}
+      <div>
+        <h2 className="text-lg font-bold text-white mb-4">Subscription Tiers</h2>
+        
+        {plans.length === 0 ? (
+          <div className="p-8 border border-dashed border-slate-700 rounded-3xl text-center text-slate-500">
+            No tiers found. Click "Add Tier" to create your first subscription plan.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {plans.map((plan) => (
+              <div key={plan.code} className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl relative overflow-hidden group">
+                <div className={`absolute top-0 left-0 w-full h-1 bg-indigo-500 opacity-50 group-hover:opacity-100 transition-opacity`}></div>
+                
+                <div className="flex justify-between items-center mb-6">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-300 uppercase tracking-widest">{plan.name}</h3>
+                    <p className="text-[10px] text-slate-500 font-mono mt-1">{plan.code}</p>
+                  </div>
+                  <span className="text-[10px] bg-slate-950 text-slate-500 px-2 py-1 rounded font-mono border border-slate-800">
+                    Rank: {plan.tier_rank}
+                  </span>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mb-1 block">Monthly Price (USD)</label>
+                    <div className="relative">
+                      <DollarSign className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input 
+                        type="number" 
+                        value={plan.monthly_price_usd} 
+                        onChange={(e) => handlePlanChange(plan.code, 'monthly_price_usd', e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl py-2 pl-9 pr-3 text-sm focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mb-1 block">Max Active Users (MAU)</label>
+                    <div className="relative">
+                      <Users className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input 
+                        type="number" 
+                        placeholder="Unlimited"
+                        value={plan.max_mau || ''} 
+                        onChange={(e) => handlePlanChange(plan.code, 'max_mau', e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl py-2 pl-9 pr-3 text-sm focus:outline-none focus:border-indigo-500 placeholder-slate-700"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mb-1 block">Max Monthly API Calls</label>
+                    <div className="relative">
+                      <Activity className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input 
+                        type="number" 
+                        placeholder="Unlimited"
+                        value={plan.max_api_requests || ''} 
+                        onChange={(e) => handlePlanChange(plan.code, 'max_api_requests', e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl py-2 pl-9 pr-3 text-sm focus:outline-none focus:border-indigo-500 placeholder-slate-700"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 2: FEATURE MATRIX MAPPING */}
+      <div className="mt-8">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-bold text-white">Platform Features</h2>
+          {hasChanges && <span className="text-[10px] font-bold text-amber-500 uppercase tracking-widest animate-pulse">Unsaved Mappings</span>}
+        </div>
+        
+        {features.length === 0 ? (
+           <div className="p-8 border border-dashed border-slate-700 rounded-3xl text-center text-slate-500">
+             No features found in the database. Ensure database migrations are seeded.
+           </div>
+        ) : (
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
+            <div className="grid grid-cols-12 bg-slate-950/50 border-b border-slate-800 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+              <div className="col-span-7 p-5">Feature Module</div>
+              <div className="col-span-5 p-5">Required Tier</div>
+            </div>
+
+            <div className="divide-y divide-slate-800/50">
+              {features.map((feature) => {
+                const meta = FEATURE_META[feature.feature_key] || { label: feature.description || feature.feature_key, icon: Shield };
+                const Icon = meta.icon;
+                
+                return (
+                  <div key={feature.feature_key} className="grid grid-cols-12 hover:bg-slate-800/30 transition-colors items-center">
+                    <div className="col-span-7 p-5 flex items-center">
+                      <div className="w-8 h-8 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center mr-4 shrink-0">
+                        <Icon className="w-4 h-4 text-indigo-400" />
+                      </div>
+                      <div>
+                        <span className="font-bold text-sm text-white block">{meta.label}</span>
+                        <span className="text-[10px] font-mono text-slate-500 mt-1">{feature.feature_key}</span>
+                      </div>
+                    </div>
+
+                    <div className="col-span-5 p-5">
+                      <select
+                        value={feature.min_plan_code}
+                        onChange={(e) => handleFeatureChange(feature.feature_key, e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl py-2 px-4 text-xs font-bold uppercase tracking-widest focus:outline-none focus:border-indigo-500 appearance-none cursor-pointer"
+                      >
+                        {plans.map(p => (
+                          <option key={p.code} value={p.code}>{p.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* CREATE TIER MODAL */}
+      {showCreateModal && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-6 border-b border-slate-800 flex justify-between items-center">
+              <h2 className="text-lg font-bold text-white">Create New Tier</h2>
+              <button onClick={() => setShowCreateModal(false)} className="text-slate-500 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <form onSubmit={handleCreatePlan} className="p-6 space-y-4">
+              <div>
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Internal Code (e.g. ENTERPRISE_PRO)</label>
+                <input required type="text" value={newPlan.code} onChange={e => setNewPlan({...newPlan, code: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500" />
+              </div>
+              
+              <div>
+                <label className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Display Name</label>
+                <input required type="text" value={newPlan.name} onChange={e => setNewPlan({...newPlan, name: e.target.value})} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500" />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Base Price ($)</label>
+                  <input type="number" required value={newPlan.price} onChange={e => setNewPlan({...newPlan, price: Number(e.target.value)})} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-2">Hierarchy Rank</label>
+                  <input type="number" required value={newPlan.rank} onChange={e => setNewPlan({...newPlan, rank: Number(e.target.value)})} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500" />
+                </div>
+              </div>
+
+              <div className="pt-4 flex justify-end space-x-3">
+                <button type="button" onClick={() => setShowCreateModal(false)} className="px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-widest text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">Cancel</button>
+                <button type="submit" className="px-5 py-2.5 rounded-xl font-bold text-xs uppercase tracking-widest text-white bg-indigo-600 hover:bg-indigo-500 transition-colors">Create Tier</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

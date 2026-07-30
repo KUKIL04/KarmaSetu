@@ -233,8 +233,16 @@ export class AuthController {
             isValidRedirect = true;
           } 
           // Allow the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
-            isValidRedirect = true;
+          else if (tenantSettings?.custom_domain) {
+            // Normalize the saved domain to guarantee we are only comparing hostnames
+            const rawSavedDomain = tenantSettings.custom_domain;
+            const normalizedSavedHost = new URL(
+              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
+            ).hostname;
+
+            if (redirectHost === normalizedSavedHost) {
+              isValidRedirect = true;
+            }
           }
         } catch (e) {
           return res.status(400).json({ error: 'Malformed redirect URI.' });
@@ -360,8 +368,16 @@ export class AuthController {
             isValidRedirect = true;
           } 
           // Allow the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain && redirectHost === tenantSettings.custom_domain) {
-            isValidRedirect = true;
+          else if (tenantSettings?.custom_domain) {
+            // Normalize the saved domain to guarantee we are only comparing hostnames
+            const rawSavedDomain = tenantSettings.custom_domain;
+            const normalizedSavedHost = new URL(
+              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
+            ).hostname;
+
+            if (redirectHost === normalizedSavedHost) {
+              isValidRedirect = true;
+            }
           }
         } catch (e) {
           return res.status(400).json({ error: 'Malformed redirect URI.' });
@@ -415,13 +431,23 @@ export class AuthController {
       // Generate a fresh Pre-Auth token for the switch
       const tempToken = CryptoService.generateTempToken({ userId });
 
+      // READ-MASKING: Check entitlements concurrently for all available workspaces
+      const maskedTenants = await Promise.all(
+        availableWorkspaces.map(async (w) => {
+          const themeEntitlement = await QueryService.checkTenantEntitlement(w.tenant_id, 'customTheme');
+          
+          return {
+            tenantId: w.tenant_id,
+            companyName: w.company_name,
+            // Mask the logo if they are no longer paying for the custom theme
+            logoUrl: themeEntitlement.isAllowed ? w.logo_url : null 
+          };
+        })
+      );
+
       return res.json({
         tempToken,
-        tenants: availableWorkspaces.map(w => ({
-          tenantId: w.tenant_id,
-          companyName: w.company_name,
-          logoUrl: w.logo_url
-        }))
+        tenants: maskedTenants
       });
     } catch (err) {
       next(err);
@@ -479,11 +505,14 @@ export class AuthController {
         return res.status(404).json({ error: 'Workspace not found' });
       }
 
+      // Check if the tenant is currently paying for custom branding
+      const entitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
+
       // ONLY return the safe, public cosmetic data
       return res.json({
         name: settings.name,
-        logoUrl: settings.logo_url,
-        themeColor: settings.theme_color
+        logoUrl: entitlement.isAllowed ? settings.logo_url : null,
+        themeColor: entitlement.isAllowed ? settings.theme_color : '#e49b0f'
       });
     } catch (err) {
       next(err);

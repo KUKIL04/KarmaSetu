@@ -164,6 +164,23 @@ export const AdminAPI = {
     return response.data;
   },
 
+  // -- Billing & Subscriptions --
+  getBillingStatus: async () => {
+    const response = await apiClient.get('/admin/billing/status');
+    return response.data;
+  },
+
+  getAvailablePlans: async () => {
+    const response = await apiClient.get('/admin/billing/plans');
+    return response.data;
+  },
+
+  upgradePlan: async (planCode: string) => {
+    // This serves as the mock checkout endpoint
+    const response = await apiClient.post('/admin/billing/upgrade', { planCode });
+    return response.data;
+  },
+  
   // -- Webhooks Integrations --
   getWebhooks: async () => {
     const response = await apiClient.get('/admin/webhooks');

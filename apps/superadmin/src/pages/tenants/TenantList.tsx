@@ -5,7 +5,7 @@ import { SuperAdminAPI } from '../../api/superadmin.api';
 import type { TenantStatus } from '@idp/shared';
 import { 
   Building2, Search, Activity, ShieldAlert, 
-  CheckCircle2, ChevronRight, Loader2, Clock 
+  CheckCircle2, ChevronRight, Loader2, Clock, Database 
 } from 'lucide-react';
 
 export default function TenantList() {
@@ -138,13 +138,17 @@ export default function TenantList() {
 
                       <td className="py-4 px-6">
                         <div className="flex flex-col space-y-1">
-                          <div className="text-xs font-medium text-slate-400">
+                          <div className="text-xs font-medium text-slate-400" title="Monthly Active Users">
                             <Activity className="w-3.5 h-3.5 inline mr-1 text-blue-400" />
                             {tenant.mau_count || 0} MAU
                           </div>
-                          <div className="text-xs font-medium text-slate-400">
+                          <div className="text-xs font-medium text-slate-400" title="Current Billing Cycle API Calls">
                             <Activity className="w-3.5 h-3.5 inline mr-1 text-emerald-400" />
-                            {tenant.api_request_count || 0} Calls
+                            {tenant.current_cycle_api_calls || 0} Calls (Cycle)
+                          </div>
+                          <div className="text-[10px] font-medium text-slate-500" title="Lifetime API Calls">
+                            <Database className="w-3 h-3 inline mr-1 text-slate-500" />
+                            {tenant.lifetime_api_calls || 0} Calls (Lifetime)
                           </div>
                         </div>
                       </td>

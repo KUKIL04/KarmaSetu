@@ -73,14 +73,21 @@ export default function ModuleApp() {
       <nav className="max-w-7xl mx-auto embossed-card p-4 mb-10 flex items-center justify-between bg-white/80 backdrop-blur-md">
         <div className="flex items-center space-x-4 ml-2">
           <div className="w-10 h-10 embossed-badge rounded-full flex items-center justify-center bg-lightgray overflow-hidden">
-            <img 
-              src={tenantSettings?.logoUrl 
-                    ? (tenantSettings.logoUrl.startsWith('http') ? tenantSettings.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${tenantSettings.logoUrl}`) 
-                    : "/logo.png"} 
-              alt="Logo" 
-              className="w-full h-full object-cover p-1"
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
+            {tenantSettings?.logoUrl ? (
+              <img 
+                src={tenantSettings.logoUrl.startsWith('http') ? tenantSettings.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${tenantSettings.logoUrl}`} 
+                alt="Logo" 
+                className="w-full h-full object-cover p-1"
+                onError={(e) => { 
+                  e.currentTarget.style.display = 'none'; 
+                  e.currentTarget.insertAdjacentHTML('afterend', `<span style="color: var(--theme-500, #e49b0f)" class="font-extrabold text-lg">${tenantSettings?.name?.charAt(0).toUpperCase() || 'W'}</span>`);
+                }}
+              />
+            ) : (
+              <span style={{ color: 'var(--theme-500, #e49b0f)' }} className="font-extrabold text-lg">
+                {tenantSettings?.name?.charAt(0).toUpperCase() || 'W'}
+              </span>
+            )}
           </div>
           <span className="text-xl font-extrabold tracking-tight text-slate-800 uppercase">
             {tenantSettings?.name || 'WORKSPACE'}
@@ -223,11 +230,17 @@ export default function ModuleApp() {
                     disabled={isSwitching}
                     className="w-full bg-lightgray hover:bg-slate-50 border border-slate-200/60 p-4 rounded-2xl shadow-sm hover:shadow-md transition-all flex items-center group text-left disabled:opacity-50"
                   >
-                    <div className="w-10 h-10 inner-depth rounded-xl mr-4 flex flex-shrink-0 items-center justify-center bg-white">
+                    <div className="w-10 h-10 inner-depth rounded-xl mr-4 flex flex-shrink-0 items-center justify-center bg-white overflow-hidden">
                       {tenant.logoUrl ? (
-                        <img src={tenant.logoUrl.startsWith('http') ? tenant.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${tenant.logoUrl}`} alt={tenant.companyName} className="w-6 h-6 object-contain" />
+                        <img 
+                          src={tenant.logoUrl.startsWith('http') ? tenant.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${tenant.logoUrl}`} 
+                          alt={tenant.companyName} 
+                          className="w-6 h-6 object-contain" 
+                        />
                       ) : (
-                        <Building2 className="w-5 h-5 text-slate-400 group-hover:text-gamboge-500 transition-colors" />
+                        <span className="font-extrabold text-lg text-slate-400 group-hover:text-gamboge-500 transition-colors">
+                          {tenant.companyName?.charAt(0).toUpperCase() || 'W'}
+                        </span>
                       )}
                     </div>
                     <div className="flex-1 min-w-0">

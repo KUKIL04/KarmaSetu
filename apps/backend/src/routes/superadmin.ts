@@ -14,6 +14,12 @@ router.get('/stats', PlatformController.getPlatformStats);
 router.get('/telemetry', PlatformController.getSystemTelemetry);
 router.post('/telemetry/flush', PlatformController.flushTelemetry);
 
+// Entitlement Management
+router.get('/features', PlatformController.getFeatureMatrix);
+router.put('/features/:featureKey', PlatformController.updateFeatureFlag);
+router.post('/plans', PlatformController.createPlan);
+router.put('/plans/:planCode', PlatformController.updatePlan);
+
 // Audits
 router.get('/audits', SuperAdminController.getAuditLogs);
 

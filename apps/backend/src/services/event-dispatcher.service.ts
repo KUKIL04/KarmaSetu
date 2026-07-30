@@ -25,4 +25,20 @@ export class EventDispatcherService {
       });
     }
   }
+
+  // --- FOR DEAD-LETTER RECOVERY ---
+  static async resurrect(tenantId: string, event: string, data: any, endpointId: string, deliveryLogId: string, priority: number = 3) {
+    // Drop directly into BullMQ using the EXISTING endpoint and log IDs
+    await webhookQueue.add('dispatch', {
+      tenantId,
+      event,
+      data,
+      endpointId,
+      deliveryLogId
+    }, {
+      priority,
+      attempts: 3,
+      backoff: { type: 'exponential', delay: 60000 }
+    });
+  }
 }

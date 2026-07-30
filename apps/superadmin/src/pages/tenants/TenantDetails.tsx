@@ -67,12 +67,12 @@ export default function TenantDetails() {
 
   // Mock historical metric timeline (to be backed by backend aggregated logs)
   const usageHistory = [
-    { time: '00:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.1), mau: Math.floor((tenant.mau_count || 10) * 0.4) },
-    { time: '04:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.25), mau: Math.floor((tenant.mau_count || 10) * 0.6) },
-    { time: '08:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.6), mau: Math.floor((tenant.mau_count || 10) * 0.8) },
-    { time: '12:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.95), mau: tenant.mau_count || 10 },
-    { time: '16:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.8), mau: tenant.mau_count || 10 },
-    { time: '20:00', apiCalls: Math.floor((tenant.api_request_count || 100) * 0.4), mau: Math.floor((tenant.mau_count || 10) * 0.7) },
+    { time: '00:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.1), mau: Math.floor((tenant.mau_count || 10) * 0.4) },
+    { time: '04:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.25), mau: Math.floor((tenant.mau_count || 10) * 0.6) },
+    { time: '08:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.6), mau: Math.floor((tenant.mau_count || 10) * 0.8) },
+    { time: '12:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.95), mau: tenant.mau_count || 10 },
+    { time: '16:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.8), mau: tenant.mau_count || 10 },
+    { time: '20:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.4), mau: Math.floor((tenant.mau_count || 10) * 0.7) },
   ];
 
   return (
@@ -138,12 +138,19 @@ export default function TenantDetails() {
             
             {/* API Request Velocity */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
-              <div className="flex items-center justify-between mb-6">
+              <div className="flex items-start justify-between mb-6">
                 <div className="flex items-center text-emerald-400">
                   <TrendingUp className="w-5 h-5 mr-2" />
                   <h3 className="text-xs font-bold uppercase tracking-widest">API Call Rate</h3>
                 </div>
-                <span className="text-xs font-mono text-slate-500">Quota: {tenant.max_api_requests || 10000}</span>
+                <div className="flex flex-col items-end text-right">
+                  <span className="text-xs font-mono font-bold text-emerald-400">
+                    Cycle: {tenant.current_cycle_api_calls || 0} / {tenant.max_api_requests || 'Unlimited'}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-500 mt-1">
+                    Lifetime Total: {tenant.lifetime_api_calls || 0}
+                  </span>
+                </div>
               </div>
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
