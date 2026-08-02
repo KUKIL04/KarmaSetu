@@ -3,6 +3,13 @@ import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { AdminRoute } from './components/layout/AdminRoute';
 import { PublicRoute } from './components/layout/PublicRoute';
 
+// Public Landing Pages
+import Home from './pages/landing/Home';
+import Pricing from './pages/landing/Pricing';
+import Developers from './pages/landing/Developers';
+import PrivacyPolicy from './pages/landing/legal/PrivacyPolicy';
+import TermsOfService from './pages/landing/legal/TermsOfService';
+
 // Pages
 import Login from './pages/auth/Login';
 import Register from './pages/auth/Register';
@@ -27,6 +34,13 @@ export default function App() {
   return (
     <Router>
       <Routes>
+        {/* --- PUBLIC MARKETING ECOSYSTEM --- */}
+        <Route path="/" element={<Home />} />
+        <Route path="/pricing" element={<Pricing />} />
+        <Route path="/developers" element={<Developers />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+        <Route path="/terms" element={<TermsOfService />} />
+
         {/* Public Routes (Requires user to be logged OUT) */}
         <Route element={<PublicRoute />}>
           <Route path="/onboard-workspace" element={<TenantOnboarding />} />
@@ -36,11 +50,11 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPassword />} />
         </Route>
 
-        {/* Protected Routes (Requires Authentication) */}
+        {/* --- SECURED WORKSPACE (Requires Authentication) --- */}
         <Route element={<ProtectedRoute />}>
           
           <Route path="/waiting-room" element={<WaitingRoom />} />
-          <Route path="/" element={<ModuleApp />} />
+          <Route path="/app" element={<ModuleApp />} />
 
           {/* HR Admin Only Routes */}
           <Route element={<AdminRoute />}>

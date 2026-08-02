@@ -7,7 +7,7 @@ export const ProtectedRoute = () => {
   const location = useLocation();
 
   if (isLoading) {
-    return <div className="min-h-screen flex items-center justify-center bg-slate-900 text-brand-gold">Loading secure environment...</div>;
+    return <div className="min-h-screen flex items-center justify-center bg-slate-900 text-brand-500">Loading secure environment...</div>;
   }
 
   if (!isAuthenticated || !user) {
@@ -23,7 +23,7 @@ export const ProtectedRoute = () => {
 
   // If they are ACTIVE and try to go to the waiting room, push them to the dashboard
   if (user.status === 'ACTIVE' && location.pathname === '/waiting-room') {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/app" replace />;
   }
 
   return <Outlet />;

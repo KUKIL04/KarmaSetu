@@ -12,7 +12,7 @@ export function PublicRoute() {
 
   // If they are already logged in, bounce them to the dashboard
   if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/app" replace />;
   }
 
   // Otherwise, render the auth pages (Login, Register, etc.)

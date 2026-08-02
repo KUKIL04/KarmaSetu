@@ -66,7 +66,7 @@ export default function AdminLogin() {
             <div className="absolute inset-0 bg-indigo-500/20 rounded-2xl blur-md opacity-0 group-hover:opacity-100 transition-opacity"></div>
             <Terminal className="w-8 h-8 text-indigo-500 relative z-10" />
           </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight">AuthEntry OS</h1>
+          <h1 className="text-3xl font-extrabold text-white tracking-tight">ManavSutra OS</h1>
           <p className="text-slate-400 mt-2 text-sm uppercase tracking-widest font-semibold">
             SuperAdmin Control Plane
           </p>
@@ -95,7 +95,7 @@ export default function AdminLogin() {
                   onChange={(e) => setEmail(e.target.value)}
                   required
                   className="w-full bg-slate-950/50 border border-slate-800 text-white rounded-2xl py-4 pl-12 pr-4 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all font-medium placeholder:text-slate-600"
-                  placeholder="admin@authentry.com"
+                  placeholder="admin@manavsutra.com"
                 />
               </div>
             </div>
