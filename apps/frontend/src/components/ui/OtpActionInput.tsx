@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, CheckCircle2, Send, KeyRound } from 'lucide-react';
+import { Loader2, CheckCircle2, Send, KeyRound, AlertCircle } from 'lucide-react';
 
 interface OtpActionInputProps {
   label: string;
@@ -13,6 +13,7 @@ export function OtpActionInput({ label, targetValue, onSendOtp, onVerifyOtp }: O
   const [step, setStep] = useState<'IDLE' | 'SENT' | 'VERIFIED'>('IDLE');
   const [otp, setOtp] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
   
   // Timer State
   const [timeLeft, setTimeLeft] = useState(0);
@@ -26,12 +27,13 @@ export function OtpActionInput({ label, targetValue, onSendOtp, onVerifyOtp }: O
   const handleSend = async () => {
     if (!targetValue) return;
     setIsLoading(true);
+    setError('');
     try {
       await onSendOtp(targetValue);
       setStep('SENT');
       setTimeLeft(60); // Start 60-second countdown
     } catch (err) {
-      // Handle error via parent
+      setError('Failed to dispatch OTP. Check connection and try again.');
     } finally {
       setIsLoading(false);
     }
@@ -40,14 +42,17 @@ export function OtpActionInput({ label, targetValue, onSendOtp, onVerifyOtp }: O
   const handleVerify = async () => {
     if (otp.length < 4) return;
     setIsLoading(true);
+    setError('');
     try {
       const success = await onVerifyOtp(targetValue, otp);
       if (success) {
         setStep('VERIFIED');
         setTimeLeft(0);
+      } else {
+        setError('Invalid or expired OTP code.');
       }
     } catch (err) {
-      // Handle error via parent
+      setError('Invalid or expired OTP code.');
     } finally {
       setIsLoading(false);
     }
@@ -99,6 +104,13 @@ export function OtpActionInput({ label, targetValue, onSendOtp, onVerifyOtp }: O
         )}
       </div>
       
+      {/* INLINE ERROR MESSAGE */}
+      {error && (
+        <div className="mt-2 flex items-center text-[10px] font-bold text-red-500 uppercase tracking-widest animate-in fade-in slide-in-from-top-1">
+          <AlertCircle className="w-3 h-3 mr-1" /> {error}
+        </div>
+      )}
+
       {/* Resend Timer Logic */}
       {step === 'SENT' && (
         <div className="mt-3 text-right">

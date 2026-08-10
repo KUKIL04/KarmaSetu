@@ -52,6 +52,8 @@ export interface AccessTokenPayload {
   status?: string;
   roles?: string[];
   modules?: Array<{ name: string; accessLevel: string }>;
+  isProfileIncomplete?: boolean;
+  isProfileEnforced?: boolean;
 }
 
 export class CryptoService {

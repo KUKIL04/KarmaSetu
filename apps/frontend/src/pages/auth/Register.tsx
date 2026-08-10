@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { InputField } from '../../components/ui/InputField';
 import { OtpActionInput } from '../../components/ui/OtpActionInput';
 import { AuthAPI } from '../../api/auth.api';
-import { AlertCircle, Loader2, ShieldCheck, ArrowLeft, ArrowRight, Mail, Lock, Phone, Calendar, User, Check, X } from 'lucide-react';
+import { AlertCircle, Loader2, ShieldCheck, ArrowLeft, ArrowRight, Mail, Lock, Phone, Sparkles, User, Check, X, Building2 } from 'lucide-react';
 import AuthLayout from '../../components/layout/AuthLayout';
 
 export default function Register() {
@@ -13,16 +13,19 @@ export default function Register() {
 
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
-    firstName: '', middleName: '', lastName: '', gender: 'Male', mobileNo: '',
-    dateOfBirth: '', alternateEmail: '', password: '', confirmPassword: '',
-    motherTongue: 'Hindi', securityQ1: 'What is your pets name?', securityA1: '',
-    securityQ2: 'Who is your favorite player?', securityA2: '',
+    firstName: '', middleName: '', lastName: '', mobileNo: '',
+    password: '', confirmPassword: '',
   });
+
+  // DYNAMIC HR ANSWERS
+  const [customProfileData, setCustomProfileData] = useState<Record<string, any>>({});
+  const [onboardingSchema, setOnboardingSchema] = useState<any[]>([]);
 
   const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
   const [isPhoneVerified, setIsPhoneVerified] = useState(false);
   
   const [lockedEmail, setLockedEmail] = useState('');
+  const [tenantName, setTenantName] = useState('');
   const [isTokenValid, setIsTokenValid] = useState<boolean | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +47,11 @@ export default function Register() {
   useEffect(() => {
     if (!token) { setIsTokenValid(false); return; }
     AuthAPI.verifyInvite(token)
-      .then((res) => { setLockedEmail(res.email); setIsTokenValid(true); })
+      .then((res) => { 
+        setLockedEmail(res.email); 
+        setTenantName(res.tenantName || 'Workspace');
+        setOnboardingSchema(res.onboardingSchema || []); 
+        setIsTokenValid(true); })
       .catch(() => setIsTokenValid(false));
   }, [token]);
 
@@ -56,18 +63,30 @@ export default function Register() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => 
     setFormData({ ...formData, [e.target.name]: e.target.value });
 
+  const handleCustomFieldChange = (id: string, value: any) => {
+    setCustomProfileData(prev => ({ ...prev, [id]: value }));
+  };
+
   const handleSendOtp = async (target: string, type: 'EMAIL' | 'PHONE') => {
-    await AuthAPI.sendOtp(target, type);
-    if (type === 'PHONE') setIsPhoneOtpSent(true);
+    try {
+      await AuthAPI.sendOtp(target, type);
+      if (type === 'PHONE') setIsPhoneOtpSent(true);
+    } catch (err: any) {
+      setError(err.response?.data?.error || 'Failed to dispatch OTP.');
+    }
   };
 
   const handleVerifyOtp = async (target: string, type: 'EMAIL' | 'PHONE', otp: string) => {
-    const response = await AuthAPI.verifyOtp(target, type, otp);
-    if (response.success && type === 'PHONE') {
-      setIsPhoneVerified(true);
-      return true;
+    try {
+      const response = await AuthAPI.verifyOtp(target, type, otp);
+      if (response.success && type === 'PHONE') {
+        setIsPhoneVerified(true);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      return false; // Safely return false so the UI knows it failed
     }
-    return false;
   };
 
   const validateStep = () => {
@@ -76,7 +95,13 @@ export default function Register() {
         setError('First and Last Name are required.'); 
         return false;
       }
-      // Note: Phone verification check is removed from here since it's now in Step 2
+      // Validate dynamic required fields
+      for (const field of onboardingSchema) {
+        if (field.required && !customProfileData[field.id]) {
+          setError(`Please complete the required field: ${field.label}`);
+          return false;
+        }
+      }
     }
     setError('');
     return true;
@@ -90,8 +115,12 @@ export default function Register() {
     if (step > 1) setStep(prev => prev - 1);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    
+    // Ignore aggressive auto-submits if not on final step
+    if (step !== 2) return;
+
     setError('');
 
     if (formData.password !== formData.confirmPassword) { 
@@ -130,7 +159,8 @@ export default function Register() {
 
   return (
     <AuthLayout maxWidth="max-w-5xl">
-      <form onSubmit={handleSubmit} className="flex flex-col w-full transition-all duration-300">
+      {/* 🚀 FIX: Removed the global <form> wrapper. It is now a <div> */}
+      <div className="flex flex-col w-full transition-all duration-300">
         
         {/* --- DYNAMIC WIZARD HEADER & PROGRESS BAR --- */}
         <div className="shrink-0 mb-6 text-center px-4">
@@ -183,7 +213,8 @@ export default function Register() {
             {/* ======================================================== */}
             {/* STEP 1: IDENTITY PROFILE                                 */}
             {/* ======================================================== */}
-            <div className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
+            {/* 🚀 NEW: Wrapped in independent form */}
+            <form id="step-1" onSubmit={(e) => { e.preventDefault(); nextStep(); }} className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
               <div className="max-w-4xl mx-auto space-y-10">
                 
                 <div>
@@ -201,20 +232,57 @@ export default function Register() {
                     <InputField label="Middle Name (Optional)" name="middleName" value={formData.middleName} onChange={handleChange} />
                     <InputField label="Last Name" name="lastName" value={formData.lastName} onChange={handleChange} required />
 
-                    <InputField asSelect label="Sex" name="gender" value={formData.gender} onChange={handleChange} required>
-                      <option value="Male">Male</option>
-                      <option value="Female">Female</option>
-                      <option value="Other">Other</option>
-                    </InputField>
-                    <InputField label="Date Of Birth" type="date" name="dateOfBirth" value={formData.dateOfBirth} onChange={handleChange} required icon={<Calendar/>} />
-                    <InputField asSelect label="Mother Tongue" name="motherTongue" value={formData.motherTongue} onChange={handleChange} required>
-                      <option value="Hindi">Hindi</option>
-                      <option value="English">English</option>
-                      <option value="Assamese">Assamese</option>
-                    </InputField>
+                    {/* RENDER DYNAMIC HR FIELDS IN A CUSTOM COMPANY CARD */}
+                    {onboardingSchema.length > 0 && (
+                      <div className="lg:col-span-3 mt-4">
+                        <div className="p-6 bg-slate-50/80 border border-slate-200/60 rounded-3xl shadow-sm relative overflow-hidden">
+                          {/* Decorative background accent */}
+                          <div className="absolute top-0 right-0 w-32 h-32 bg-gamboge-500/5 rounded-bl-full -z-10"></div>
+                          
+                          <div className="flex items-center mb-5 pb-4 border-b border-slate-200/60">
+                            <div className="p-2 bg-white rounded-lg shadow-sm border border-slate-100 mr-3">
+                              <Building2 className="w-5 h-5 text-gamboge-600" />
+                            </div>
+                            <div>
+                              <h4 className="text-sm font-extrabold text-slate-800 tracking-tight">{tenantName} Requirements</h4>
+                              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Additional Organization Details</p>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            {onboardingSchema.map(field => (
+                              <div key={field.id} className="space-y-1.5">
+                                <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-widest ml-1">
+                                  {field.label} {field.required && <span className="text-red-500">*</span>}
+                                </label>
+                                {field.type === 'select' ? (
+                                  <select 
+                                    value={customProfileData[field.id] || ''} 
+                                    onChange={e => handleCustomFieldChange(field.id, e.target.value)}
+                                    className="bg-white border border-slate-200 text-slate-700 text-sm font-bold rounded-xl p-3 w-full outline-none focus:border-gamboge-500 focus:ring-2 focus:ring-gamboge-500/20 transition-all shadow-sm"
+                                    required={field.required}
+                                  >
+                                    <option value="">Select option...</option>
+                                    {field.options?.map((opt: string) => <option key={opt} value={opt}>{opt}</option>)}
+                                  </select>
+                                ) : (
+                                  <input 
+                                    type={field.type} 
+                                    placeholder={field.placeholder}
+                                    value={customProfileData[field.id] || ''} 
+                                    onChange={e => handleCustomFieldChange(field.id, e.target.value)}
+                                    className="w-full p-3 text-sm font-bold text-slate-700 bg-white border border-slate-200 rounded-xl outline-none focus:border-gamboge-500 focus:ring-2 focus:ring-gamboge-500/20 transition-all shadow-sm"
+                                    required={field.required}
+                                  />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
-
 
                 {/* 2.1 Contact Verification */}
                 <div>
@@ -226,26 +294,56 @@ export default function Register() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                    <InputField label="Corporate E-mail" type="email" value={lockedEmail} disabled icon={<Mail />} className="opacity-70 cursor-not-allowed" />
-                    <InputField label="Alternate E-mail" type="email" name="alternateEmail" placeholder="backup@domain.com" value={formData.alternateEmail} onChange={handleChange} icon={<Mail />} />
-                    
-                    <div className="p-4 border border-slate-300/50 rounded-2xl bg-lightgray/50 lg:col-span-1 shadow-inner">
-                      <InputField label="Mobile No." type="tel" name="mobileNo" value={formData.mobileNo} onChange={handleChange} disabled={isPhoneOtpSent || isPhoneVerified} required icon={<Phone />} className={isPhoneOtpSent || isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} />
-                      <div className="mt-3">
-                        <OtpActionInput label="Phone Verification" targetValue={formData.mobileNo} onSendOtp={(target) => handleSendOtp(target, 'PHONE')} onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'PHONE', otp)} required />
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    {/* Pre-Verified Email Card */}
+                    <div className="p-5 border border-slate-200/60 rounded-2xl bg-slate-50/50 shadow-sm space-y-4 flex flex-col justify-center relative overflow-hidden">
+                      <div className="absolute top-0 right-0 w-16 h-16 bg-green-500/10 rounded-bl-full -z-10"></div>
+                      <InputField 
+                        label="Corporate E-mail" 
+                        type="email" 
+                        value={lockedEmail} 
+                        disabled 
+                        icon={<Mail />} 
+                        className="opacity-70 cursor-not-allowed" 
+                      />
+                      <div className="flex items-center text-green-600 text-xs font-bold uppercase tracking-widest mt-1">
+                        <ShieldCheck className="w-4 h-4 mr-1.5" /> Pre-Verified via Invite
+                      </div>
+                    </div>
+
+                    {/* Mobile Verification Card */}
+                    <div className="p-5 border border-slate-200/60 rounded-2xl bg-slate-50/50 shadow-sm space-y-4">
+                      <InputField 
+                        label="Mobile Number" 
+                        type="tel" 
+                        name="mobileNo" 
+                        value={formData.mobileNo} 
+                        onChange={handleChange} 
+                        disabled={isPhoneOtpSent || isPhoneVerified} 
+                        required 
+                        icon={<Phone />} 
+                        className={isPhoneOtpSent || isPhoneVerified ? "opacity-70 cursor-not-allowed" : ""} 
+                      />
+                      <div className="pt-1">
+                        <OtpActionInput 
+                          label="Phone Verification" 
+                          targetValue={formData.mobileNo} 
+                          onSendOtp={(target) => handleSendOtp(target, 'PHONE')} 
+                          onVerifyOtp={(target, otp) => handleVerifyOtp(target, 'PHONE', otp)} 
+                          required 
+                        />
                       </div>
                     </div>
                   </div>
-                </div>
-
+                </div>    
               </div>
-            </div>
+            </form>
 
             {/* ======================================================== */}
             {/* STEP 2: ACCOUNT SECURITY                                 */}
             {/* ======================================================== */}
-            <div className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
+            {/* 🚀 NEW: Wrapped in independent form */}
+            <form id="step-2" onSubmit={(e) => { e.preventDefault(); handleSubmit(); }} className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
               <div className="max-w-4xl mx-auto space-y-10">
 
                 <hr className="border-slate-300/50" />
@@ -288,29 +386,10 @@ export default function Register() {
                        </ul>
                     </div>
                   </div>
-
-                  {/* Security Questions */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-8">
-                    <div className="space-y-4">
-                      <InputField asSelect label="Security Question 1" name="securityQ1" value={formData.securityQ1} onChange={handleChange} required>
-                        <option value="What is your pets name?">What is your pets name?</option>
-                        <option value="What city were you born in?">What city were you born in?</option>
-                      </InputField>
-                      <InputField label="Answer 1" name="securityA1" value={formData.securityA1} onChange={handleChange} required />
-                    </div>
-                    
-                    <div className="space-y-4">
-                      <InputField asSelect label="Security Question 2" name="securityQ2" value={formData.securityQ2} onChange={handleChange} required>
-                        <option value="Who is your favorite player?">Who is your favorite player?</option>
-                        <option value="What is your mothers maiden name?">What is your mothers maiden name?</option>
-                      </InputField>
-                      <InputField label="Answer 2" name="securityA2" value={formData.securityA2} onChange={handleChange} required />
-                    </div>
-                  </div>
                 </div>
 
               </div>
-            </div>
+            </form>
 
           </div>
         </div>
@@ -330,20 +409,21 @@ export default function Register() {
              </button>
           )}
           
+          {/* 🚀 FIX: The form={`step-${step}`} targets the active active form for submission! */}
           {step === 2 ? (
-             <button type="submit" disabled={isLoading} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
+             <button type="submit" form={`step-${step}`} disabled={isLoading} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest disabled:opacity-50">
                 {isLoading ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <ShieldCheck className="w-5 h-5 mr-2" />}
                 <span>Complete Registration</span>
              </button>
           ) : (
-             <button type="button" onClick={nextStep} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest">
+             <button type="submit" form={`step-${step}`} className="shine-btn w-full sm:w-auto px-10 flex items-center justify-center space-x-2 py-4 text-white font-bold rounded-2xl text-sm uppercase tracking-widest">
                 <span>Next Phase</span>
                 <ArrowRight className="w-5 h-5 ml-2" />
              </button>
           )}
 
         </div>
-      </form>
+      </div>
     </AuthLayout>
   );
 }

@@ -16,6 +16,14 @@ export interface AuthenticatedRequest extends Request {
     userId: string;
     tenantId: string;
     isAdmin: boolean;
+    email?: string;
+    firstName?: string;
+    lastName?: string;
+    status?: 'UNVERIFIED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED';
+    roles?: string[];
+    modules?: Array<{ name: string; accessLevel: string }>;
+    isProfileIncomplete?: boolean;
+    isProfileEnforced?: boolean;
   };
 }
 
@@ -34,6 +42,26 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
 
     if (!decodedPayload) {
       return res.status(401).json({ error: 'Access token expired or invalid' });
+    }
+
+    // --- THE PROGRESSIVE PROFILING TRAP ---
+    // Whitelist the endpoints required to fix the profile or log out safely
+    const isWhitelistedRoute = 
+      req.originalUrl.includes('/user/complete-profile') || 
+      req.originalUrl.includes('/user/onboarding-schema') || 
+      req.originalUrl.includes('/user/me') ||
+      req.originalUrl.includes('/user/platform-profile') ||
+      req.originalUrl.includes('/auth/workspaces') || 
+      req.originalUrl.includes('/auth/logout');
+
+      // Admin Safe Harbor. Admins can always access the control plane to fix schemas.
+      const isAdminSafeHarbor = decodedPayload.isAdmin && req.originalUrl.includes('/admin');
+
+    if (decodedPayload.isProfileIncomplete && decodedPayload.isProfileEnforced && !isWhitelistedRoute && !isAdminSafeHarbor) {
+      return res.status(403).json({ 
+        error: 'PROFILE_INCOMPLETE_ENFORCED', 
+        message: 'Your organization requires you to complete your profile before accessing this workspace.' 
+      });
     }
 
     // --- THE ENTERPRISE KILL SWITCH CHECK ---

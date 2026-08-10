@@ -24,7 +24,15 @@ export class QueryService {
       data.addressStreet || null, data.addressCity || null, data.addressState || null, data.addressPincode || null
     ];
     const res = await pool.query(query, values);
-    return res.rows[0];
+    const newTenant = res.rows[0];
+
+    // 2. Automatically provision the default FREE_TIER subscription
+    await pool.query(`
+      INSERT INTO tenant_subscriptions (tenant_id, plan_code, subscription_status)
+      VALUES ($1, 'FREE_TIER', 'ACTIVE')
+    `, [newTenant.id]);
+
+    return newTenant;
   }
 
   static async getTenantById(tenantId: string) {
@@ -79,6 +87,24 @@ export class QueryService {
     return res.rows[0];
   }
 
+  // --- DYNAMIC ONBOARDING SCHEMA ---
+  
+  static async getTenantOnboardingContext(tenantId: string) {
+    const res = await pool.query(
+      'SELECT onboarding_schema, enforce_profile_completion FROM tenants WHERE id = $1',
+      [tenantId]
+    );
+    return res.rows[0];
+  }
+
+  static async updateTenantOnboardingSchema(tenantId: string, schema: any[], enforce: boolean) {
+    const res = await pool.query(
+      `UPDATE tenants SET onboarding_schema = $1, enforce_profile_completion = $2 WHERE id = $3 RETURNING *`,
+      [JSON.stringify(schema), enforce, tenantId]
+    );
+    return res.rows[0];
+  }
+
   // --- Users ---
   // Converted to a Transaction to insert into both users AND workspace_memberships
   static async createUser(userData: {
@@ -88,17 +114,11 @@ export class QueryService {
     firstName: string;
     middleName?: string;
     lastName: string;
-    gender: string;
     mobileNo: string;
-    dateOfBirth: string;
-    alternateEmail?: string;
-    motherTongue: string;
-    securityQuestion1: string;
-    securityAnswer1: string;
-    securityQuestion2: string;
-    securityAnswer2: string;
+    countryCode?: string;
     isTenantAdmin: boolean;
     status: 'PENDING' | 'ACTIVE' | 'UNVERIFIED';
+    customProfileData: any;
   }) {
     const client = await pool.connect();
     
@@ -107,27 +127,29 @@ export class QueryService {
       
       const userQuery = `
         INSERT INTO users (
-          email, password_hash, first_name, middle_name, last_name,
-          gender, mobile_no, date_of_birth, alternate_email, mother_tongue,
-          security_question_1, security_answer_1, security_question_2, security_answer_2
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+          email, password_hash, first_name, middle_name, last_name, mobile_no, country_code
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING id, email, first_name, last_name;
       `;
       const userValues = [
-        userData.email, userData.passwordHash, userData.firstName, userData.middleName || null, userData.lastName,
-        userData.gender, userData.mobileNo, userData.dateOfBirth, userData.alternateEmail || null, userData.motherTongue,
-        userData.securityQuestion1, userData.securityAnswer1, userData.securityQuestion2, userData.securityAnswer2
+        userData.email, 
+        userData.passwordHash, 
+        userData.firstName, 
+        userData.middleName || null, 
+        userData.lastName,
+        userData.mobileNo,
+        userData.countryCode || '91'
       ];
       
       const userRes = await client.query(userQuery, userValues);
       const newUser = userRes.rows[0];
 
       const wmQuery = `
-        INSERT INTO workspace_memberships (user_id, tenant_id, status, is_tenant_admin)
-        VALUES ($1, $2, $3, $4)
+        INSERT INTO workspace_memberships (user_id, tenant_id, status, is_tenant_admin, custom_profile_data)
+        VALUES ($1, $2, $3, $4, $5)
         RETURNING status, is_tenant_admin;
       `;
-      const wmRes = await client.query(wmQuery, [newUser.id, userData.tenantId, userData.status, userData.isTenantAdmin]);
+      const wmRes = await client.query(wmQuery, [newUser.id, userData.tenantId, userData.status, userData.isTenantAdmin, JSON.stringify(userData.customProfileData || {})]);
       const newWm = wmRes.rows[0];
 
       await client.query('COMMIT');
@@ -147,6 +169,38 @@ export class QueryService {
     } finally {
       client.release();
     }
+  }
+
+  static async getUserProfileData(userId: string, tenantId: string) {
+    const res = await pool.query(
+      'SELECT custom_profile_data FROM workspace_memberships WHERE user_id = $1 AND tenant_id = $2',
+      [userId, tenantId]
+    );
+    let rawData = res.rows[0]?.custom_profile_data || {};
+    // Ensure postgres stringified JSON is parsed into a real object
+    if (typeof rawData === 'string') {
+      try { rawData = JSON.parse(rawData); } catch(e) { rawData = {}; }
+    }
+    return rawData;
+  }
+
+  static async updateUserProfileData(userId: string, tenantId: string, data: any) {
+    await pool.query(
+      'UPDATE workspace_memberships SET custom_profile_data = $1 WHERE user_id = $2 AND tenant_id = $3',
+      [JSON.stringify(data), userId, tenantId]
+    );
+  }
+
+  // --- Update Core Platform Profile ---
+  static async updateUserPlatformDetails(userId: string, data: { firstName: string; middleName?: string; lastName: string; mobileNo?: string }) {
+    const query = `
+      UPDATE users 
+      SET first_name = $1, middle_name = $2, last_name = $3, mobile_no = COALESCE($4, mobile_no), updated_at = CURRENT_TIMESTAMP
+      WHERE id = $5
+      RETURNING id, email, first_name, middle_name, last_name, mobile_no;
+    `;
+    const res = await pool.query(query, [data.firstName, data.middleName || null, data.lastName, data.mobileNo || null, userId]);
+    return res.rows[0];
   }
 
   // Joined workspace_memberships to filter by tenant and get status
@@ -177,7 +231,7 @@ export class QueryService {
   // Joined workspace_memberships to verify tenant connection
   static async getUserByIdAndTenant(userId: string, tenantId: string) {
     const query = `
-      SELECT u.id, wm.tenant_id, u.email, u.first_name, u.last_name, wm.status, wm.is_tenant_admin 
+      SELECT u.id, wm.tenant_id, u.email, u.first_name, u.last_name, u.mobile_no, wm.status, wm.is_tenant_admin, wm.custom_profile_data 
       FROM users u 
       JOIN workspace_memberships wm ON u.id = wm.user_id 
       WHERE u.id = $1 AND wm.tenant_id = $2;
@@ -195,6 +249,12 @@ export class QueryService {
       RETURNING user_id as id, status;
     `;
     const res = await pool.query(query, [userId, tenantId, status]);
+    return res.rows[0];
+  }
+
+  // Fetch password hash to verify current password during a change request
+  static async getUserPasswordHashById(userId: string) {
+    const res = await pool.query('SELECT email, password_hash FROM users WHERE id = $1', [userId]);
     return res.rows[0];
   }
 
@@ -360,6 +420,42 @@ export class QueryService {
     `;
     const res = await pool.query(query, [userId, tenantId]);
     return res.rows;
+  }
+
+  // --- Add under Modules & Assigning Access ---
+  static async updateModule(tenantId: string, moduleId: string, name: string, description: string) {
+    const query = `
+      UPDATE modules SET name = $1, description = $2 
+      WHERE id = $3 AND tenant_id = $4 RETURNING *;
+    `;
+    const res = await pool.query(query, [name, description, moduleId, tenantId]);
+    return res.rows[0];
+  }
+
+  static async deleteModule(tenantId: string, moduleId: string) {
+    // 1. Purge all user access to this module
+    await pool.query('DELETE FROM user_modules WHERE module_id = $1', [moduleId]);
+    // 2. Delete the module
+    const res = await pool.query('DELETE FROM modules WHERE id = $1 AND tenant_id = $2 RETURNING id', [moduleId, tenantId]);
+    return res.rows[0];
+  }
+
+  // --- Add under RBAC (ROLES & PERMISSIONS) ---
+  static async updateRole(tenantId: string, roleId: string, name: string, description: string) {
+    const query = `
+      UPDATE roles SET name = $1, description = $2 
+      WHERE id = $3 AND tenant_id = $4 RETURNING *;
+    `;
+    const res = await pool.query(query, [name, description, roleId, tenantId]);
+    return res.rows[0];
+  }
+
+  static async deleteRole(tenantId: string, roleId: string) {
+    // 1. Purge all users from this role
+    await pool.query('DELETE FROM user_roles WHERE role_id = $1', [roleId]);
+    // 2. Delete the role
+    const res = await pool.query('DELETE FROM roles WHERE id = $1 AND tenant_id = $2 RETURNING id', [roleId, tenantId]);
+    return res.rows[0];
   }
 
   // --- Audit Logs ---

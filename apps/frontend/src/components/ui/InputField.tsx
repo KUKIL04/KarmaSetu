@@ -2,7 +2,7 @@ import React, { type InputHTMLAttributes, type ReactNode } from 'react';
 import { AlertCircle } from 'lucide-react';
 
 interface InputFieldProps extends InputHTMLAttributes<HTMLInputElement | HTMLSelectElement> {
-  label: string;
+  label?: string;
   error?: string;
   icon?: ReactNode;
   asSelect?: boolean;
@@ -16,9 +16,12 @@ export const InputField = React.forwardRef<HTMLInputElement | HTMLSelectElement,
 
     return (
       <div className={`w-full ${className}`}>
-        <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
-          {label} {required && <span className="text-red-500">*</span>}
-        </label>
+        {label && (
+          <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">
+            {label} {required && <span className="text-red-500">*</span>}
+          </label>
+        )}
+
         <div className="relative group">
           {icon && React.isValidElement(icon) && (
             <div className="absolute left-4 top-3.5 bg-lightgray rounded-lg">

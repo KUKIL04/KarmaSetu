@@ -29,6 +29,7 @@ import ModuleManager from './pages/admin/ModuleManager';
 import SecurityControl from './pages/admin/SecurityControl';
 import WorkspaceSettings from './pages/admin/WorkspaceSettings';
 import BillingSettings from './pages/admin/BillingSettings';
+import CustomFormManager from './pages/admin/CustomFormManager';
 
 export default function App() {
   return (
@@ -60,6 +61,7 @@ export default function App() {
           <Route element={<AdminRoute />}>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<ProvisioningManager />} />
+              <Route path="form-builder" element={<CustomFormManager />} />
               <Route path="directory" element={<DirectoryControl />} />
               <Route path="audits" element={<SystemAudits />} />
               <Route path="roles" element={<RolesManager />} />

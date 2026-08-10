@@ -6,12 +6,15 @@ import { requireApiKey } from '../middlewares/api-key.js';
 const router: Router = Router();
 
 router.get('/invite/:token', AuthController.verifyInviteToken);
+router.post('/check-identity', AuthController.checkIdentity);
 router.post('/login', AuthController.login);
 router.post('/superadmin/login', AuthController.superAdminLogin);
 router.post('/select-workspace', AuthController.selectWorkspace)
 router.post('/register', AuthController.registerFromInvite);
 router.post('/forgot-password', AuthController.forgotPassword);
 router.post('/reset-password', AuthController.resetPassword);
+router.post('/verify-password', requireAuth, AuthController.verifyCurrentPassword);
+router.post('/change-password', requireAuth, AuthController.changePassword);
 router.post('/refresh', AuthController.refreshToken);
 router.post('/launch-token', requireAuth, AuthController.issueLaunchCode);
 router.post('/logout', AuthController.logout);

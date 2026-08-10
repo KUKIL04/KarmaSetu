@@ -27,6 +27,7 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
     // 2. CHECK URL FOR OAUTH REDIRECT TARGET
     const searchParams = new URLSearchParams(window.location.search);
     const targetTenantId = searchParams.get('targetTenantId');
+    const inviteToken = searchParams.get('token');
 
     if (targetTenantId) {
       // DYNAMIC OAUTH FLOW: Fetch the specific tenant's branding from the server
@@ -40,6 +41,22 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
           console.warn('Invalid target tenant ID detected. Stripping parameters.');
           window.location.href = window.location.pathname;
         });
+    } else if (inviteToken) {
+      // DYNAMIC INVITE FLOW: Fetch branding from the invite token
+      AuthAPI.verifyInvite(inviteToken)
+        .then((data) => {
+          const brandingData = {
+            name: data.tenantName,
+            logoUrl: data.logoUrl,
+            themeColor: data.themeColor
+          };
+          setBranding(brandingData);
+          if (data.themeColor) applyThemeToDOM(data.themeColor);
+        })
+        .catch(() => {
+          // We don't redirect here so the Register component can render the "Invalid Link" UI
+          console.warn('Invalid invite token for branding.');
+        });    
     } else {
       // STANDARD FLOW: Attempt to grab branding from local cache
       const storedBranding = localStorage.getItem('tenantSettings') || localStorage.getItem('tempBranding');
@@ -105,18 +122,18 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
                   </div>
                   
                   <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight uppercase">
-                    {branding.name || 'AUTHENTRY'}
+                    {branding.name || 'MANAVSUTRA'}
                   </h1>
                   <div className="h-1.5 w-12 rounded-full mt-4 shadow-sm" style={{ backgroundColor: 'var(--theme-500, #e49b0f)' }}></div>
               </div>
               
               {children}
               
-              {/* AUTHENTRY PLATFORM BRANDING */}
+              {/* MANAVSUTRA PLATFORM BRANDING */}
               <div className="mt-10 pt-6 border-t border-slate-200/60 text-center">
                 <p className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
                   Powered by <br/>
-                  <span style={{ color: 'var(--theme-500, #e49b0f)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">AUTHENTRY</span>
+                  <span style={{ color: 'var(--theme-500, #e49b0f)' }} className="text-xs tracking-[0.25em] drop-shadow-sm">MANAVSUTRA</span>
                 </p>
               </div>
               

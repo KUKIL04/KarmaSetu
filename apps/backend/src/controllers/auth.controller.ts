@@ -68,6 +68,22 @@ export class AuthController {
       next(err);
     }
   }
+
+  // Helper to dynamically check if the user is missing required fields
+  static isProfileMissingRequiredFields(schema: any[], data: any): boolean {
+    if (!schema || !Array.isArray(schema)) return false;
+    
+    const requiredFieldIds = schema.filter(f => f.required).map(f => f.id);
+    if (requiredFieldIds.length === 0) return false;
+    if (!data) return true; 
+    
+    for (const fieldId of requiredFieldIds) {
+      if (data[fieldId] === undefined || data[fieldId] === null || data[fieldId] === '') {
+        return true; // Found a missing required field!
+      }
+    }
+    return false;
+  }
   
   // Login Endpoint
   // --- 1. THE UPDATED LOGIN METHOD ---
@@ -187,6 +203,13 @@ export class AuthController {
       // --- THE ENTERPRISE CONTEXT AGGREGATION ---
       const accessContext = await QueryService.getUserAccessContext(targetRecord.user_id, targetRecord.tenant_id);
 
+      // --- THE PROGRESSIVE PROFILING EVALUATION ---
+      const profileData = await QueryService.getUserProfileData(targetRecord.id, targetRecord.tenant_id);
+      const tenantContext = await QueryService.getTenantOnboardingContext(targetRecord.tenant_id);
+      
+      const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, profileData);
+      const isProfileEnforced = tenantContext?.enforce_profile_completion || false;
+
       // If they only belong to 1 workspace, proceed to normal login finalization
       const accessToken = CryptoService.generateAccessToken({
         userId: targetRecord.user_id,
@@ -197,7 +220,9 @@ export class AuthController {
         lastName: targetRecord.last_name,
         status: targetRecord.status,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       });
 
       const rawRefreshToken = CryptoService.generateRandomToken();
@@ -210,13 +235,16 @@ export class AuthController {
 
       const userPayload = {
         id: targetRecord.user_id,
+        tenantId: targetRecord.tenant_id,
         email: targetRecord.email,
         firstName: targetRecord.first_name,
         lastName: targetRecord.last_name,
         status: targetRecord.status,
         isAdmin: targetRecord.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       };
 
       // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
@@ -319,6 +347,13 @@ export class AuthController {
       // --- THE ENTERPRISE CONTEXT AGGREGATION ---
       const accessContext = await QueryService.getUserAccessContext(user.id, user.tenant_id);
 
+      // --- THE PROGRESSIVE PROFILING EVALUATION ---
+      const profileData = await QueryService.getUserProfileData(user.id, user.tenant_id);
+      const tenantContext = await QueryService.getTenantOnboardingContext(user.tenant_id);
+      
+      const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, profileData);
+      const isProfileEnforced = tenantContext?.enforce_profile_completion || false;
+
       // Clear the tenant-specific blacklist so the fresh tokens actually work
       await redisClient.del(`bl:tenant:${user.tenant_id}:${user.id}`);
 
@@ -332,7 +367,9 @@ export class AuthController {
         lastName: user.last_name,
         status: user.status,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       });
 
       const rawRefreshToken = CryptoService.generateRandomToken();
@@ -345,13 +382,16 @@ export class AuthController {
 
       const userPayload = {
         id: user.id, 
+        tenantId: user.tenant_id,
         email: user.email, 
         firstName: user.first_name, 
         lastName: user.last_name, 
         status: user.status, 
         isAdmin: user.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       };
 
       // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
@@ -492,6 +532,28 @@ export class AuthController {
     }
   }
 
+  // --- PRE-CHECK GLOBAL IDENTITY ---
+  static async checkIdentity(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { email } = req.body;
+      if (!email) return res.status(400).json({ error: 'Email is required' });
+
+      const user = await QueryService.getGlobalUserByEmail(email);
+      
+      if (user) {
+        return res.json({ 
+          exists: true, 
+          firstName: user.first_name, 
+          lastName: user.last_name 
+        });
+      }
+      
+      return res.json({ exists: false });
+    } catch (err) {
+      next(err);
+    }
+  }
+
   // --- FETCH PUBLIC TENANT BRANDING (For OAuth Redirect UX) ---
   static async getTenantBranding(req: Request, res: Response, next: NextFunction) {
     try {
@@ -522,9 +584,9 @@ export class AuthController {
   // Handle User Registration via invitation token
   static async registerFromInvite(req: Request, res: Response, next: NextFunction) {
     try {
-      const { token, password, firstName, middleName, lastName, gender, countryCode, mobileNo, dateOfBirth, alternateEmail, motherTongue, securityQ1, securityA1, securityQ2, securityA2 } = req.body;
+      const { token, password, firstName, middleName, lastName, countryCode, mobileNo, customProfileData } = req.body;
 
-      if (!token || !password || !firstName || !lastName || !gender || !mobileNo || !dateOfBirth || !motherTongue) {
+      if (!token || !password || !firstName || !lastName || !mobileNo ) {
         return res.status(400).json({ error: 'Missing registration details' });
       }
 
@@ -546,17 +608,11 @@ export class AuthController {
         firstName,
         middleName,
         lastName,
-        gender,
         mobileNo,
-        dateOfBirth,
-        alternateEmail,
-        motherTongue,
-        securityQuestion1: securityQ1,
-        securityAnswer1: securityA1,
-        securityQuestion2: securityQ2,
-        securityAnswer2: securityA2,
+        countryCode: countryCode || '91',
         isTenantAdmin: false,
         status: 'PENDING', // Placed directly into the WAITING ROOM
+        customProfileData: customProfileData || {}
       });
 
       // Consume the invite token
@@ -646,13 +702,15 @@ export class AuthController {
 
        // FETCH TENANT BRANDING
       const tenantSettings = await QueryService.getTenantSettings(invite.tenant_id);
+      const tenantContext = await QueryService.getTenantOnboardingContext(invite.tenant_id);
 
       // Securely return the email tied strictly to this database record
       return res.json({ 
         email: invite.email,
         tenantName: tenantSettings?.name,
         logoUrl: tenantSettings?.logo_url,
-        themeColor: tenantSettings?.theme_color
+        themeColor: tenantSettings?.theme_color,
+        onboardingSchema: tenantContext?.onboarding_schema || [],
       });
     } catch (err) {
       next(err);
@@ -719,6 +777,13 @@ export class AuthController {
       // --- THE ENTERPRISE CONTEXT AGGREGATION ---
       const accessContext = await QueryService.getUserAccessContext(user.id, tokenRecord.tenant_id);
 
+      // --- THE PROGRESSIVE PROFILING EVALUATION ---
+      const profileData = await QueryService.getUserProfileData(user.id, user.tenant_id);
+      const tenantContext = await QueryService.getTenantOnboardingContext(user.tenant_id);
+      
+      const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, profileData);
+      const isProfileEnforced = tenantContext?.enforce_profile_completion || false;
+
       // Generate a fresh Access Token using your 15m expiration policy
       const newAccessToken = CryptoService.generateAccessToken({
         userId: user.id,
@@ -729,7 +794,9 @@ export class AuthController {
         lastName: user.last_name,
         status: user.status,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       });
 
       return res.json({ accessToken: newAccessToken });
@@ -762,6 +829,13 @@ export class AuthController {
       // 4. Generate the FULL enterprise credentials
       const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
 
+      // --- THE PROGRESSIVE PROFILING EVALUATION ---
+      const profileData = await QueryService.getUserProfileData(userRecord.id, userRecord.tenant_id);
+      const tenantContext = await QueryService.getTenantOnboardingContext(userRecord.tenant_id);
+      
+      const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, profileData);
+      const isProfileEnforced = tenantContext?.enforce_profile_completion || false;
+      
       const accessToken = CryptoService.generateAccessToken({
         userId: userRecord.id,
         tenantId: userRecord.tenant_id,
@@ -771,7 +845,9 @@ export class AuthController {
         lastName: userRecord.last_name,
         status: userRecord.status,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       });
 
       const rawRefreshToken = CryptoService.generateRandomToken();
@@ -783,13 +859,16 @@ export class AuthController {
 
       const userPayload = {
         id: userRecord.id,
+        tenantId: userRecord.tenant_id,
         email: userRecord.email,
         firstName: userRecord.first_name,
         lastName: userRecord.last_name,
         status: userRecord.status,
         isAdmin: userRecord.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules
+        modules: accessContext.modules,
+        isProfileIncomplete,
+        isProfileEnforced
       };
 
       // 5. Generate a 60-second secure auth code
@@ -810,6 +889,87 @@ export class AuthController {
       const callbackUrl = `${cleanDomain}/callback?code=${authCode}`;
 
       return res.json({ success: true, redirectUrl: callbackUrl });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- VERIFY CURRENT PASSWORD (STEP 1 OF MODAL) ---
+  static async verifyCurrentPassword(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      const { currentPassword } = req.body;
+
+      if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+      if (!currentPassword) return res.status(400).json({ error: 'Current password is required.' });
+
+      const userAuth = await QueryService.getUserPasswordHashById(userId);
+      if (!userAuth) return res.status(404).json({ error: 'User profile not found.' });
+
+      const match = await CryptoService.verifyPassword(currentPassword, userAuth.password_hash);
+      if (!match) return res.status(400).json({ error: 'Incorrect current password.' });
+
+      // Generate a 5-minute Proof-of-Verification (PoV) token
+      const povToken = crypto.randomBytes(32).toString('hex');
+      
+      // Store in Redis tightly coupled to this specific user
+      await redisClient.setEx(`pov:${userId}:${povToken}`, 300, 'verified');
+
+      return res.json({ success: true, povToken });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // --- CHANGE PASSWORD (LOGGED IN USER) ---
+  static async changePassword(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const userId = req.user?.userId;
+      const tenantId = req.user?.tenantId;
+      const { povToken, newPassword } = req.body;
+
+      if (!userId || !tenantId) return res.status(401).json({ error: 'Unauthorized' });
+      if (!povToken || !newPassword) {
+        return res.status(400).json({ error: 'Verification token and new password are required.' });
+      }
+
+      // 1. Verify the PoV token in Redis (Bypassing Argon2!)
+      const povKey = `pov:${userId}:${povToken}`;
+      const isVerified = await redisClient.get(povKey);
+      
+      if (!isVerified) {
+        return res.status(401).json({ error: 'Verification expired or invalid. Please start over.' });
+      }
+
+      // 2. Burn the token immediately so it can never be reused
+      await redisClient.del(povKey);
+
+      // 3. Hash the new password (The ONLY Argon2 operation in this step)
+      const newHash = await CryptoService.hashPassword(newPassword);
+
+      // 4. Update the DB
+      const userAuth = await QueryService.getUserPasswordHashById(userId);
+      await QueryService.updateUserPassword(userAuth.email, newHash);
+
+      // 5. SECURITY: Revoke all refresh tokens for this workspace to kick out compromised sessions.
+      // Note: We don't blacklist them in Redis here, so their CURRENT 15-minute access token 
+      // stays alive, allowing them to continue working seamlessly without being abruptly logged out.
+      await QueryService.revokeAllUserTokensInWorkspace(userId, tenantId);
+
+      // 6. Log the security action
+      await QueryService.logEvent(
+        tenantId, 
+        userId, 
+        'PASSWORD_CHANGED', 
+        req.ip || '127.0.0.1', 
+        req.headers['user-agent'] || 'unknown', 
+        {}
+      );
+
+      return res.json({ 
+        success: true, 
+        message: 'Password updated securely. All other active sessions have been terminated.' 
+      });
     } catch (err) {
       next(err);
     }

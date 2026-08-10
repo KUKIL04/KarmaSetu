@@ -3,6 +3,7 @@ import { QueryService } from '../services/query.service.js';
 import { CryptoService } from '../services/crypto.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { redisClient } from '../db/redis.js';
+import { AuthController } from './auth.controller.js';
 import { EmailService } from '../services/email.service.js';
 import { EventDispatcherService } from '../services/event-dispatcher.service.js';
 import fs from 'fs';
@@ -125,6 +126,44 @@ export class AdminController {
     }
   }
 
+  // --- DYNAMIC ONBOARDING SCHEMA (HR CONTROLS) ---
+  static async getOnboardingSchema(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context lost' });
+      
+      const context = await QueryService.getTenantOnboardingContext(tenantId);
+      return res.json({ 
+        schema: context?.onboarding_schema || [], 
+        enforce: context?.enforce_profile_completion || false 
+      });
+    } catch (err) { next(err); }
+  }
+
+  static async updateOnboardingSchema(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const userId = req.user?.userId
+      const { schema, enforce } = req.body;
+      if (!tenantId || !userId) return res.status(400).json({ error: 'Context lost' });
+      
+      const updated = await QueryService.updateTenantOnboardingSchema(tenantId, schema, enforce);
+      
+      // Instantly re-evaluate the Admin's profile against the new schema!
+      const profileData = await QueryService.getUserProfileData(userId, tenantId);
+      const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(schema, profileData);
+
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'ONBOARDING_SCHEMA_UPDATED', req.ip || '', 'Browser', { enforce });
+      
+      return res.json({ 
+        success: true, 
+        schema: updated.onboarding_schema, 
+        enforce: updated.enforce_profile_completion,
+        isProfileIncomplete 
+      });
+    } catch (err) { next(err); }
+  }
+
   // Create App Module
   static async registerModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
@@ -172,10 +211,16 @@ export class AdminController {
   static async updateUserStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
+      const adminId = req.user?.userId;
       const id = req.params.id as string;
       const { status } = req.body;
 
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      if (id === adminId) {
+        return res.status(400).json({ error: 'Operation denied: You cannot alter your own access status.' });
+      }
+
       if (!['ACTIVE', 'SUSPENDED', 'PENDING'].includes(status)) {
         return res.status(400).json({ error: 'Invalid status provided' });
       }
@@ -467,6 +512,56 @@ export class AdminController {
     }
   }
 
+  // --- ADD TO MODULES SECTION ---
+  static async updateModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const moduleId = req.params.moduleId as string;
+      const { name, description } = req.body;
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+      
+      const updated = await QueryService.updateModule(tenantId, moduleId, name, description);
+      return res.json({ success: true, module: updated });
+    } catch (err) { next(err); }
+  }
+
+  static async deleteModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const moduleId = req.params.moduleId as string;
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+      
+      await QueryService.deleteModule(tenantId, moduleId);
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'MODULE_DELETED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { moduleId });
+      return res.json({ success: true, message: 'Asset and all associated access purged.' });
+    } catch (err) { next(err); }
+  }
+
+  // --- ADD TO RBAC SECTION ---
+  static async updateRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const roleId = req.params.roleId as string;
+      const { name, description } = req.body;
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+      
+      const updated = await QueryService.updateRole(tenantId, roleId, name, description);
+      return res.json({ success: true, role: updated });
+    } catch (err) { next(err); }
+  }
+
+  static async deleteRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const roleId = req.params.roleId as string;
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+      
+      await QueryService.deleteRole(tenantId, roleId);
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'ROLE_DELETED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { roleId });
+      return res.json({ success: true, message: 'Role and all associated personnel purged.' });
+    } catch (err) { next(err); }
+  }
+
   // --- SECURITY ENDPOINTS ---
 
   static async getActiveSessions(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -484,9 +579,15 @@ export class AdminController {
   static async revokeSession(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
+      const adminId = req.user?.userId;
       const { tokenId } = req.params;
+      const userId = req.params.userId as string;
       
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      if (userId === adminId) {
+        return res.status(400).json({ error: 'Operation denied: You cannot force reset your own master password.' });
+      }
 
       // 1. Revoke the long-lived refresh token in PostgreSQL
       const revokedSession = await QueryService.revokeSession(tenantId, tokenId as string);
@@ -519,6 +620,10 @@ export class AdminController {
       const userId = req.params.userId as string;
       
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      if (userId === adminId) {
+        return res.status(400).json({ error: 'Operation denied: You cannot force reset your own master password.' });
+      }
 
       // 1. Fetch the target user's email
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
@@ -703,6 +808,15 @@ export class AdminController {
       `;
       const subRes = await pool.query(subQuery, [tenantId]);
 
+      // Fallback in case the tenant lacks a subscription row entirely
+      const subscriptionData = subRes.rows.length > 0 ? subRes.rows[0] : {
+         plan_code: 'FREE_TIER',
+         subscription_status: 'ACTIVE',
+         plan_name: 'Free Tier',
+         monthly_price_usd: 0,
+         tier_rank: 0
+      };
+
       // 2. Fetch MAU Limits
       const mauQuota = await QueryService.getTenantMauQuota(tenantId);
       
@@ -718,12 +832,13 @@ export class AdminController {
         subscription: subRes.rows[0],
         usage: {
           mau: { 
-            current: parseInt(mauQuota.current_usage, 10) || 0, 
-            max: mauQuota.max_allowed 
+            // Safely check if mauQuota exists before reading current_usage
+            current: mauQuota?.current_usage ? parseInt(mauQuota.current_usage.toString(), 10) : 0,
+            max: mauQuota?.max_allowed ?? null 
           },
           api: { 
             current: parseInt(currentApiUsageStr || '0', 10), 
-            max: apiQuota.max_allowed 
+            max: apiQuota?.max_allowed ?? null
           }
         }
       });

@@ -104,6 +104,15 @@ export const AdminAPI = {
     return response.data;
   },
 
+  getOnboardingSchema: async () => {
+    const response = await apiClient.get('/admin/settings/onboarding');
+    return response.data;
+  },
+  updateOnboardingSchema: async (schema: any[], enforce: boolean) => {
+    const response = await apiClient.put('/admin/settings/onboarding', { schema, enforce });
+    return response.data;
+  },
+  
   updateSettings: async (data: { name: string; customDomain: string; logoUrl: string; themeColor: string }) => {
     const response = await apiClient.put('/admin/settings', data);
     return response.data;
@@ -132,6 +141,16 @@ export const AdminAPI = {
     return response.data;
   },
 
+  updateModule: async (moduleId: string, name: string, description: string) => {
+    const response = await apiClient.put(`/admin/modules/${moduleId}`, { name, description });
+    return response.data;
+  },
+
+  deleteModule: async (moduleId: string) => {
+    const response = await apiClient.delete(`/admin/modules/${moduleId}`);
+    return response.data;
+  },
+
   // -- Role Assignments --
   getRoleUsers: async (roleId: string) => {
     const response = await apiClient.get(`/admin/roles/${roleId}/users`);
@@ -145,6 +164,15 @@ export const AdminAPI = {
 
   revokeRoleAccess: async (userId: string, roleId: string) => {
     const response = await apiClient.delete(`/admin/users/${userId}/roles/${roleId}`);
+    return response.data;
+  },
+
+  updateRole: async (roleId: string, name: string, description: string) => {
+    const response = await apiClient.put(`/admin/roles/${roleId}`, { name, description });
+    return response.data;
+  },
+  deleteRole: async (roleId: string) => {
+    const response = await apiClient.delete(`/admin/roles/${roleId}`);
     return response.data;
   },
 

@@ -51,6 +51,22 @@ export const AuthAPI = {
     return response.data;
   },
 
+  verifyCurrentPassword: async (currentPassword: string) => {
+    const response = await apiClient.post('/auth/verify-password', { currentPassword });
+    return response.data;
+  },
+  
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    // Notice we use apiClient here to automatically attach the Bearer token!
+    const response = await apiClient.post('/auth/change-password', { currentPassword, newPassword });
+    return response.data;
+  },
+
+  checkIdentity: async (email: string) => {
+    const response = await publicClient.post('/auth/check-identity', { email });
+    return response.data; // Returns { exists: boolean, firstName?, lastName? }
+  },
+
   verifyInvite: async (token: string) => {
     const response = await publicClient.get(`/auth/invite/${token}`);
     return response.data; // Returns { email }

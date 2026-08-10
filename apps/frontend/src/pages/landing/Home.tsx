@@ -53,7 +53,7 @@ app.get(
             <div className="w-10 h-10 embossed-badge rounded-full flex items-center justify-center bg-lightgray">
               <ShieldCheck className="w-5 h-5 text-gamboge-600" />
             </div>
-            <span className="text-xl font-extrabold tracking-tight uppercase">AuthEntry</span>
+            <span className="text-xl font-extrabold tracking-tight uppercase">ManavSutra</span>
           </div>
           <div className="hidden md:flex items-center space-x-8 text-sm font-bold uppercase tracking-widest text-slate-500">
             <Link to="/pricing" className="hover:text-gamboge-600 transition-colors">Pricing</Link>
@@ -164,7 +164,7 @@ app.get(
           <div>
             <div className="flex items-center space-x-2 mb-4">
               <ShieldCheck className="w-5 h-5 text-gamboge-500" />
-              <span className="text-lg font-extrabold text-white tracking-tight uppercase">AuthEntry</span>
+              <span className="text-lg font-extrabold text-white tracking-tight uppercase">ManavSutra</span>
             </div>
             <p className="text-xs font-medium">Enterprise-grade multi-tenant identity administration.</p>
           </div>

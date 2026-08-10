@@ -17,7 +17,7 @@ export default function PrivacyPolicy() {
           </Link>
           <div className="flex items-center space-x-2 opacity-50">
             <ShieldCheck className="w-5 h-5 text-gamboge-600" />
-            <span className="font-extrabold tracking-tight uppercase text-sm">AuthEntry</span>
+            <span className="font-extrabold tracking-tight uppercase text-sm">ManavSutra</span>
           </div>
         </div>
       </nav>
@@ -32,7 +32,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-lg font-extrabold text-slate-800 mb-4 uppercase tracking-wide">1. Data Isolation & Tenant Sovereignty</h2>
             <p className="mb-4">
-              AuthEntry operates on a strict multi-tenant architecture. All organizational data, including employee identities, roles, and audit logs, are cryptographically bound to your specific workspace (Tenant ID). We do not aggregate or share personal data across tenants under any circumstances.
+              ManavSutra operates on a strict multi-tenant architecture. All organizational data, including employee identities, roles, and audit logs, are cryptographically bound to your specific workspace (Tenant ID). We do not aggregate or share personal data across tenants under any circumstances.
             </p>
           </section>
 
@@ -49,7 +49,7 @@ export default function PrivacyPolicy() {
           <section>
             <h2 className="text-lg font-extrabold text-slate-800 mb-4 uppercase tracking-wide">3. Security Credentials</h2>
             <p className="mb-4">
-              AuthEntry utilizes the Argon2id hashing algorithm for all user passwords and security answers. We do not possess the ability to read, reverse, or recover your raw passwords. Administrative account recovery must be facilitated through verified secondary channels (OTP).
+              ManavSutra utilizes the Argon2id hashing algorithm for all user passwords and security answers. We do not possess the ability to read, reverse, or recover your raw passwords. Administrative account recovery must be facilitated through verified secondary channels (OTP).
             </p>
           </section>
 

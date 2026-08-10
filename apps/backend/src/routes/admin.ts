@@ -80,6 +80,18 @@ router.delete('/users/:userId/roles/:roleId',
   (req, res, next) => AdminController.revokeRoleAccess(req as any, res, next)
 );
 
+router.put('/roles/:roleId', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
+  (req, res, next) => AdminController.updateRole(req as any, res, next)
+);
+
+router.delete('/roles/:roleId', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
+  (req, res, next) => AdminController.deleteRole(req as any, res, next)
+);
+
 router.get('/permissions', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => AdminController.getPermissions(req as any, res, next)
@@ -107,6 +119,18 @@ router.put('/modules/:moduleId/users/:userId/access',
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
   (req, res, next) => AdminController.updateModuleAccessLevel(req as any, res, next)
+);
+
+router.put('/modules/:moduleId', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.updateModule(req as any, res, next)
+);
+
+router.delete('/modules/:moduleId', 
+  (req, res, next) => requireAuth(req, res, next), 
+  (req, res, next) => requireAdmin(req, res, next), 
+  (req, res, next) => AdminController.deleteModule(req as any, res, next)
 );
 
 // -- Security & Session Routes --
@@ -141,6 +165,9 @@ router.put('/settings',
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => AdminController.updateTenantSettings(req as any, res, next)
 );
+
+router.get('/settings/onboarding', requireAuth, requireAdmin, AdminController.getOnboardingSchema);
+router.put('/settings/onboarding', requireAuth, requireAdmin, AdminController.updateOnboardingSchema);
 
 router.post('/settings/logo', 
   (req, res, next) => requireAuth(req, res, next),

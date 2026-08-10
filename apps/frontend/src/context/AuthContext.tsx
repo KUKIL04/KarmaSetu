@@ -1,14 +1,17 @@
 import React, { createContext, useState, useEffect, type ReactNode } from 'react';
 import { AuthAPI } from '../api/auth.api';
-import { AdminAPI } from '../api/admin.api';
 
+// 🚀 UPDATED: Added tenantId and the Profile Flags
 export interface User {
   id: string;
+  tenantId: string;
   email: string;
   firstName: string;
   lastName: string;
   status: 'UNVERIFIED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED';
   isAdmin: boolean;
+  isProfileIncomplete?: boolean;
+  isProfileEnforced?: boolean;
 }
 
 export interface TenantSettings {
@@ -20,12 +23,14 @@ export interface TenantSettings {
 
 interface AuthContextType {
   user: User | null;
-  tenantSettings: TenantSettings | null; // NEW: Globally expose branding
+  tenantSettings: TenantSettings | null; 
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (accessToken: string, refreshToken: string, userData: User) => void;
   logout: () => void;
-  refreshBranding: () => Promise<void>; // NEW: Call this after saving settings
+  refreshBranding: () => Promise<void>; 
+  updateUserContext: (updates: Partial<User>) => void;
+
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -48,15 +53,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [tenantSettings, setTenantSettings] = useState<TenantSettings | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Fetch the latest branding from the server and inject it
-  const fetchAndApplyBranding = async () => {
+  const updateUserContext = (updates: Partial<User>) => {
+    setUser((prevUser) => {
+      if (!prevUser) return null;
+      const updated = { ...prevUser, ...updates };
+      localStorage.setItem('user', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
+  // Fetch using the public branding endpoint to avoid 403 errors
+  const fetchAndApplyBranding = async (forceTenantId?: string) => {
     try {
-      const data = await AdminAPI.getSettings();
+      let currentTenantId = forceTenantId;
+      
+      // If no ID is passed, try to pull it from the active local storage session
+      if (!currentTenantId) {
+        const storedUser = localStorage.getItem('user');
+        if (storedUser) {
+          currentTenantId = JSON.parse(storedUser).tenantId;
+        }
+      }
+
+      // If we still don't have an ID, we can't fetch tenant branding
+      if (!currentTenantId) return;
+
+      const data = await AuthAPI.getTenantBranding(currentTenantId);
       if (data) {
         const newSettings = {
           name: data.name || '',
-          logoUrl: data.logo_url || data.logoUrl || '',
-          themeColor: data.theme_color || data.themeColor || '#e49b0f'
+          logoUrl: data.logoUrl || '',
+          themeColor: data.themeColor || '#e49b0f'
         };
         setTenantSettings(newSettings);
         localStorage.setItem('tenantSettings', JSON.stringify(newSettings));
@@ -102,7 +129,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     localStorage.setItem('refreshToken', refreshToken); 
     localStorage.setItem('user', JSON.stringify(userData));
     setUser(userData);
-    fetchAndApplyBranding(); // Fetch and apply instantly on login!
+    
+    // Pass the specific tenantId so it fetches instantly on login
+    fetchAndApplyBranding(userData.tenantId); 
   };
 
   const logout = async () => {
@@ -127,7 +156,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       isLoading,
       login,
       logout,
-      refreshBranding: fetchAndApplyBranding
+      refreshBranding: fetchAndApplyBranding,
+      updateUserContext
     }}>
       {children}
     </AuthContext.Provider>

@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
+import { useAuth } from '../../hooks/useAuth';
 import { Users, Loader2, Activity, Ban, KeyRound, ShieldAlert, AlertTriangle, X, UserX, UserCheck, RefreshCcw } from 'lucide-react';
 
 export default function DirectoryControl() {
+  const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -143,10 +145,14 @@ export default function DirectoryControl() {
                       <td colSpan={5} className="py-12 text-center text-slate-500 font-medium">No active users in the directory.</td>
                     </tr>
                   ) : (
-                    managedUsers.map(user => (
+                    managedUsers.map(user => {
+                      const isSelf = user.id === currentUser?.id;
+
+                      return (
                       <tr key={user.id} className="border-b border-slate-300/50 hover:bg-slate-50 transition-colors">
                         <td className="py-4 sm:py-5 px-4 sm:px-6 font-bold text-slate-700 whitespace-nowrap">
                           {user.first_name} {user.last_name}
+                          {isSelf && <span className="ml-2 bg-gamboge-100 text-gamboge-700 text-[10px] px-2 py-0.5 rounded-full uppercase tracking-widest border border-gamboge-200 shadow-inner">You</span>}
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-sm text-slate-500 font-medium">
                           {user.email}
@@ -163,14 +169,16 @@ export default function DirectoryControl() {
                           <div className="flex items-center justify-end space-x-2">
                             <button 
                               onClick={() => setModal({ isOpen: true, type: 'RESET', user })}
-                              className="bg-slate-200 hover:bg-slate-300 text-slate-700 shadow-sm font-bold p-2.5 rounded-xl transition-all shrink-0"
+                              disabled={isSelf}
+                              className={`shadow-sm font-bold p-2.5 rounded-xl transition-all shrink-0 ${isSelf ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}`}
                               title="Force Password Reset"
                             >
                               <KeyRound className="w-4 h-4 shrink-0" />
                             </button>
                             <button 
                               onClick={() => setModal({ isOpen: true, type: 'UNLOCK', user })}
-                              className="bg-slate-200 hover:bg-slate-300 text-slate-700 shadow-sm font-bold p-2.5 rounded-xl transition-all shrink-0"
+                              disabled={isSelf}
+                              className={`shadow-sm font-bold p-2.5 rounded-xl transition-all shrink-0 ${isSelf ? 'bg-slate-100 text-slate-300 cursor-not-allowed' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}`}
                               title="Clear Security Lockout"
                             >
                               <ShieldAlert className="w-4 h-4 shrink-0" />
@@ -180,7 +188,9 @@ export default function DirectoryControl() {
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-right">
                           <button 
                             onClick={() => setModal({ isOpen: true, type: 'TOGGLE_STATUS', user })}
+                            disabled={isSelf}
                             className={`font-bold py-2.5 px-4 sm:px-6 rounded-xl text-[10px] sm:text-xs uppercase tracking-widest shadow-sm transition-all whitespace-nowrap shrink-0 ${
+                              isSelf ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed opacity-50' :
                               user.status === 'ACTIVE' ? 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200' : 'bg-green-50 hover:bg-green-100 text-green-700 border border-green-200'
                             }`}
                           >
@@ -188,7 +198,7 @@ export default function DirectoryControl() {
                           </button>
                         </td>
                       </tr>
-                    ))
+                    )})
                   )}
                 </tbody>
               </table>

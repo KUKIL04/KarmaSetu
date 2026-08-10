@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
+import { useAuth } from '../../hooks/useAuth';
 import { ShieldAlert, Loader2, PowerOff, Clock } from 'lucide-react';
 
 export default function SecurityControl() {
+  const { user: currentUser } = useAuth();
   const [sessions, setSessions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -89,10 +91,16 @@ export default function SecurityControl() {
                       <td colSpan={4} className="py-12 text-center text-slate-500 font-medium text-sm">No active sessions found on the network.</td>
                     </tr>
                   ) : (
-                    sessions.map(session => (
+                    sessions.map(session => {
+                      const isSelf = session.email === currentUser?.email;
+
+                      return (
                       <tr key={session.id} className="border-b border-slate-300/50 hover:bg-slate-100 transition-colors">
                         <td className="py-4 sm:py-5 px-4 sm:px-6 whitespace-nowrap">
-                          <div className="font-bold text-slate-700 text-sm">{session.first_name} {session.last_name}</div>
+                          <div className="font-bold text-slate-700 text-sm flex items-center">
+                            {session.first_name} {session.last_name}
+                            {isSelf && <span className="ml-2 bg-gamboge-100 text-gamboge-700 text-[10px] px-2 py-0.5 rounded-full uppercase tracking-widest border border-gamboge-200 shadow-inner">You</span>}
+                          </div>
                           <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-1">{session.email}</div>
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-xs sm:text-sm text-slate-600 font-medium whitespace-nowrap">
@@ -105,15 +113,19 @@ export default function SecurityControl() {
                           {formatDate(session.expires_at)}
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-right">
-                          <button 
-                            onClick={() => handleRevoke(session.id)}
-                            className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 shadow-sm font-bold py-2 px-3 sm:px-4 rounded-xl text-[10px] sm:text-xs uppercase tracking-widest transition-all inline-flex items-center ml-auto shrink-0 whitespace-nowrap"
-                          >
-                            <PowerOff className="w-3 h-3 sm:w-4 sm:h-4 mr-1.5 sm:mr-2 shrink-0" /> Kill Session
-                          </button>
+                          {isSelf ? (
+                            <span className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-widest px-3">Current Session</span>
+                          ) : (
+                            <button 
+                              onClick={() => handleRevoke(session.id)}
+                              className="bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 shadow-sm font-bold py-2 px-3 sm:px-4 rounded-xl text-[10px] sm:text-xs uppercase tracking-widest transition-all inline-flex items-center ml-auto shrink-0 whitespace-nowrap"
+                            >
+                              <PowerOff className="w-3 h-3 sm:w-4 sm:h-4 mr-1.5 sm:mr-2 shrink-0" /> Kill Session
+                            </button>
+                          )}
                         </td>
                       </tr>
-                    ))
+                    )})
                   )}
                 </tbody>
               </table>

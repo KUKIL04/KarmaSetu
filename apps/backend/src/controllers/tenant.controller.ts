@@ -15,8 +15,7 @@ export class TenantController {
         adminEmail, adminPassword, 
         // These fields are only required if it's a brand new user
         adminFirstName, adminMiddleName, adminLastName, 
-        adminGender, adminMobile, adminDob, adminMotherTongue, 
-        securityQ1, securityA1, securityQ2, securityA2 
+        adminMobile, adminCountryCode, customProfileData
       } = req.body;
 
       if (!companyName || !adminEmail || !adminPassword) {
@@ -33,12 +32,12 @@ export class TenantController {
         const match = await CryptoService.verifyPassword(adminPassword, existingUser.password_hash);
         
         if (!match) {
-          return res.status(401).json({ error: 'Global Identity found, but the master password was incorrect.' });
+          return res.status(400).json({ error: 'Global Identity found, but the master password was incorrect.' });
         }
         targetUserId = existingUser.id;
       } else {
         // Enforce full profile requirements for new users
-        if (!adminFirstName || !adminLastName || !adminMobile || !adminDob) {
+        if (!adminFirstName || !adminLastName || !adminMobile) {
           return res.status(400).json({ error: 'Complete profile data is required for new accounts.' });
         }
       }
@@ -71,16 +70,11 @@ export class TenantController {
           firstName: adminFirstName,
           middleName: adminMiddleName,
           lastName: adminLastName,
-          gender: adminGender,
+          countryCode: adminCountryCode || '91',
           mobileNo: adminMobile,
-          dateOfBirth: adminDob,
-          motherTongue: adminMotherTongue,
-          securityQuestion1: securityQ1 || 'What is your pets name?',
-          securityAnswer1: securityA1,
-          securityQuestion2: securityQ2 || 'Who is your favorite player?',
-          securityAnswer2: securityA2,
           isTenantAdmin: true,
           status: 'ACTIVE',
+          customProfileData: customProfileData || {}
         });
       }
 
