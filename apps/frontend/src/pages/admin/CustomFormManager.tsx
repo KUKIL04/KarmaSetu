@@ -20,7 +20,11 @@ export default function CustomFormManager() {
   const { updateUserContext } = useAuth();
 
   const [schema, setSchema] = useState<FormField[]>([]);
+  const [initialSchema, setInitialSchema] = useState<FormField[]>([]);
+
   const [enforce, setEnforce] = useState(false);
+  const [initialEnforce, setInitialEnforce] = useState(false);
+
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
@@ -34,8 +38,14 @@ export default function CustomFormManager() {
     setIsLoading(true);
     try {
       const res = await AdminAPI.getOnboardingSchema();
-      setSchema(res.schema || []);
-      setEnforce(res.enforce || false);
+      const fetchedSchema = res.schema || [];
+      const fetchedEnforce = res.enforce || false;
+
+      setSchema(fetchedSchema);
+      setInitialSchema(fetchedSchema);
+      
+      setEnforce(fetchedEnforce);
+      setInitialEnforce(fetchedEnforce);
     } catch (err) {
       notify('error', 'Failed to load custom form configuration.');
     } finally {
@@ -106,6 +116,9 @@ export default function CustomFormManager() {
     try {
       const res = await AdminAPI.updateOnboardingSchema(cleanedSchema, enforce);
       setSchema(cleanedSchema);
+      setInitialSchema(cleanedSchema);
+      setInitialEnforce(enforce);
+
       updateUserContext({ 
         isProfileEnforced: res.enforce, 
         isProfileIncomplete: res.isProfileIncomplete 
@@ -118,6 +131,8 @@ export default function CustomFormManager() {
     }
   };
 
+  const isDirty = JSON.stringify(schema) !== JSON.stringify(initialSchema) || enforce !== initialEnforce;
+
   return (
     <div className="w-full pb-12 relative">
       <div className="sticky top-0 z-40 px-4 sm:px-8 lg:px-12 py-4 lg:py-6 bg-white/80 backdrop-blur-xl border-b border-slate-200/60 shadow-sm supports-[backdrop-filter]:bg-white/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -127,7 +142,7 @@ export default function CustomFormManager() {
         </div>
         <button
           onClick={handleSave}
-          disabled={isSaving}
+          disabled={isSaving || !isDirty}
           className="shine-btn py-3 px-6 text-white font-bold rounded-xl text-xs tracking-widest uppercase flex items-center justify-center shadow-sm w-full sm:w-auto shrink-0 transition-transform hover:scale-105 disabled:opacity-50"
         >
           {isSaving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Save className="w-4 h-4 mr-2" />}
