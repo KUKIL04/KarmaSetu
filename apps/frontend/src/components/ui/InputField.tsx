@@ -6,7 +6,7 @@ interface InputFieldProps extends InputHTMLAttributes<HTMLInputElement | HTMLSel
   error?: string;
   icon?: ReactNode;
   asSelect?: boolean;
-  children?: ReactNode; // For select options
+  children?: ReactNode;
 }
 
 export const InputField = React.forwardRef<HTMLInputElement | HTMLSelectElement, InputFieldProps>(

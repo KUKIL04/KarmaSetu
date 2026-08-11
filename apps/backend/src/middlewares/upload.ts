@@ -7,13 +7,13 @@ if (!fs.existsSync(uploadDirectory)) {
   fs.mkdirSync(uploadDirectory, { recursive: true });
 }
 
-// Configure storage Engine
+// Configures storage Engine
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, uploadDirectory);
   },
   filename: (req, file, cb) => {
-    // Generate a secure, unique filename: tenantId-timestamp.ext
+    // Generates a secure, unique filename: tenantId-timestamp.ext
     const tenantId = (req as any).user?.tenantId || 'unknown-tenant';
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const ext = path.extname(file.originalname);
@@ -22,7 +22,7 @@ const storage = multer.diskStorage({
   }
 });
 
-// Create the upload instance with file validation
+// Creates the upload instance with file validation
 export const uploadLogo = multer({ 
   storage,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit

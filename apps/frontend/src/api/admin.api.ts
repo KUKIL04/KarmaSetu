@@ -4,7 +4,7 @@ export const AdminAPI = {
   // Generate a secure invite link for a new employee
   inviteUser: async (email: string, expireHours: number = 24) => {
     const response = await apiClient.post('/admin/invite', { email, expireHours });
-    return response.data; // Returns { success, inviteLink, expiresAt }
+    return response.data;
   },
 
   // Fetch active, unused invitation links
@@ -19,16 +19,16 @@ export const AdminAPI = {
     return response.data;
   },
 
-  // Register a new module/app for the tenant workspace
+  // Register a new module for the tenant workspace
   registerModule: async (name: string, description: string) => {
     const response = await apiClient.post('/admin/modules', { name, description });
-    return response.data; // Returns { success, module }
+    return response.data;
   },
 
   // Unlock a user from the Waiting Room and assign them modules
   grantAccess: async (targetUserId: string, moduleIds: string[], roleIds: string[] = []) => {
     const response = await apiClient.post('/admin/grant-access', { targetUserId, moduleIds, roleIds });
-    return response.data; // Returns { success, message }
+    return response.data;
   },
 
   getModules: async () => {
@@ -78,7 +78,6 @@ export const AdminAPI = {
     return response.data;
   },
 
-  // Add to AdminAPI object
   getActiveSessions: async () => {
     const response = await apiClient.get('/admin/sessions');
     return response.data;
@@ -120,14 +119,14 @@ export const AdminAPI = {
 
   uploadLogo: async (file: File) => {
     const formData = new FormData();
-    formData.append('logo', file); // 'logo' matches our multer uploadLogo.single('logo') configuration
+    formData.append('logo', file);
 
     const response = await apiClient.post('/admin/settings/logo', formData, {
       headers: {
-        'Content-Type': 'multipart/form-data', // Override JSON for file uploads
+        'Content-Type': 'multipart/form-data',
       },
     });
-    return response.data; // Returns { success, logoUrl }
+    return response.data;
   },
 
   // -- Module Access Map --
@@ -184,7 +183,7 @@ export const AdminAPI = {
 
   createApiKey: async (name: string) => {
     const response = await apiClient.post('/admin/api-keys', { name });
-    return response.data; // Returns { success, message, rawApiKey, keyData }
+    return response.data;
   },
 
   revokeApiKey: async (id: string) => {
@@ -217,7 +216,7 @@ export const AdminAPI = {
 
   createWebhook: async (url: string, events: string[]) => {
     const response = await apiClient.post('/admin/webhooks', { url, events });
-    return response.data; // Returns { success, endpointId, signingSecret }
+    return response.data;
   },
 
   deleteWebhook: async (id: string) => {
@@ -231,7 +230,6 @@ export const AdminAPI = {
   },
 
   triggerGlobalSGCSync: async () => {
-    // Expected backend response: { success: true, count: 142, details: '...' }
     const response = await apiClient.post('/admin/directory/sync-pending');
     return response.data;
   },

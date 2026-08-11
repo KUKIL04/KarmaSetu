@@ -11,7 +11,7 @@ import path from 'path';
 import { pool } from '../db/index.js';
 
 export class AdminController {
-  // Generate Invite Links & Handle Global Identity Routing
+  // Generates Invite Links & Handle Global Identity Routing
   static async inviteUser(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -21,12 +21,12 @@ export class AdminController {
       if (!tenantId || !invitedBy) return res.status(400).json({ error: 'User context invalid' });
       if (!email) return res.status(400).json({ error: 'Recipient email is required' });
 
-      // 1. SMART CHECK: Does this human already exist in the global matrix?
+      // Checks if this human already exist in the global matrix
       const existingUser = await QueryService.getGlobalUserByEmail(email);
       if (existingUser) {
         const userId = existingUser.id;
 
-        // Check if they are already in THIS specific workspace
+        // Checks if they are already in THIS specific workspace
         const membershipCheck = await QueryService.getWorkspaceMembership(userId, tenantId);
 
         if (membershipCheck) {
@@ -35,13 +35,13 @@ export class AdminController {
           });
         }
 
-        // Instantly map them to this workspace as PENDING (Waiting Room)
+        // Instantly maps them to this workspace as PENDING (Waiting Room)
         await QueryService.addWorkspaceMembership(userId, tenantId, 'PENDING');
 
-        // Fetch tenant branding for the email
+        // Fetches tenant branding for the email
         const tenantRecord = await QueryService.getTenantSettings(tenantId);
 
-        // SEND WORKSPACE ADDED EMAIL (Assuming this method exists in your EmailService)
+        // SENDS WORKSPACE ADDED EMAIL
         if (EmailService.sendWorkspaceAddedNotification) {
             await EmailService.sendWorkspaceAddedNotification(email, tenantRecord?.name || 'A new workspace');
         }
@@ -54,7 +54,7 @@ export class AdminController {
         });
       }
 
-      // 2. NEW USER: Proceed with standard token generation
+      // NEW USER: Proceed with standard token generation
       const rawToken = CryptoService.generateRandomToken();
       const tokenHash = CryptoService.hashToken(rawToken);
 
@@ -65,7 +65,7 @@ export class AdminController {
 
       const mockInviteLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/register?token=${rawToken}`;
 
-      // SEND THE INVITE EMAIL
+      // SENDS THE INVITE EMAIL
       await EmailService.sendInviteEmail(email, mockInviteLink);
 
       await QueryService.logEvent(tenantId, invitedBy, 'USER_INVITED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { email, expiresAt });
@@ -81,13 +81,12 @@ export class AdminController {
     }
   }
 
-  // Fetch all pending outbound invitations
+  // Fetches all pending outbound invitations
   static async getPendingInvitations(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // Ensure this matches the method name you added to QueryService
       const invitations = await QueryService.getPendingInvitationsByTenant(tenantId);
       return res.json(invitations);
     } catch (err) {
@@ -95,7 +94,7 @@ export class AdminController {
     }
   }
 
-  // Revoke an outbound invitation manually
+  // Revokes an outbound invitation manually
   static async revokeInvitation(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -110,7 +109,7 @@ export class AdminController {
         return res.status(404).json({ error: 'Invitation not found or already processed' });
       }
 
-      // Optional: Log the revocation for audit purposes
+      // Logs the revocation for audit purposes
       await QueryService.logEvent(
         tenantId,
         req.user?.userId || null,
@@ -149,7 +148,7 @@ export class AdminController {
       
       const updated = await QueryService.updateTenantOnboardingSchema(tenantId, schema, enforce);
       
-      // Instantly re-evaluate the Admin's profile against the new schema!
+      // Instantly re-evaluates the Admin's profile against the new schema!
       const profileData = await QueryService.getUserProfileData(userId, tenantId);
       const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(schema, profileData);
 
@@ -181,7 +180,7 @@ export class AdminController {
     }
   }
 
-  // Fetch all registered modules for the tenant
+  // Fetches all registered modules for the tenant
   static async getModules(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -194,7 +193,7 @@ export class AdminController {
     }
   }
 
-  // Fetch all users belonging to the tenant directory
+  // Fetches all users belonging to the tenant directory
   static async getUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -207,7 +206,7 @@ export class AdminController {
     }
   }
 
-  // Suspend or Restore user access
+  // Suspends or Restores user access
   static async updateUserStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -227,20 +226,20 @@ export class AdminController {
 
       const updatedUser = await QueryService.updateUserStatus(id, tenantId, status as any);
       
-      // Fetch user email to send notification
+      // Fetches user email to send notification
       const userRecord = await QueryService.getUserByIdAndTenant(id, tenantId);
       if (userRecord && userRecord.email) {
-        // SEND STATUS CHANGE EMAIL
+        // SENDS STATUS CHANGE EMAIL
         await EmailService.sendStatusChangeEmail(userRecord.email, status);
       }
 
       if (status === 'SUSPENDED') {
         // 15-minute ban to instantly kill live Access Tokens at the API edge
         await redisClient.setEx(`bl:tenant:${tenantId}:${id}`, 900, 'revoked');
-        // NOTE: We intentionally do NOT revoke refresh tokens in the DB here! 
+        // We intentionally do NOT revoke refresh tokens in the DB here! 
         // This allows for seamless account restoration.
       } else if (status === 'ACTIVE') {
-        // If restored, lift the Redis block instantly
+        // If restored, we lift the Redis block instantly
         await redisClient.del(`bl:tenant:${tenantId}:${id}`);
       }
       
@@ -267,7 +266,7 @@ export class AdminController {
     }
   }
 
-  // Manage access for users inside the waiting room
+  // Manages access for users inside the waiting room
   static async grantUserAccess(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -281,21 +280,21 @@ export class AdminController {
         return res.status(400).json({ error: 'Target user ID is required' });
       }
 
-      // 1. Assign Modules
+      // Assigns Modules
       if (Array.isArray(moduleIds)) {
         for (const moduleId of moduleIds) {
           await QueryService.assignUserModule(targetUserId, moduleId, adminId);
         }
       }
 
-      // 2. Assign Roles (Reusing the existing DB logic!)
+      // Assigns Roles
       if (Array.isArray(roleIds)) {
         for (const roleId of roleIds) {
           await QueryService.assignUserRole(targetUserId, roleId, adminId);
         }
       }
 
-      // 3. Set user as Active!
+      // Sets user as Active!
       await QueryService.updateUserStatus(targetUserId, tenantId, 'ACTIVE');
 
       // 4. Fetch full user details and context for Webhook Delivery
@@ -321,7 +320,7 @@ export class AdminController {
         roles: accessContext.roles,
         modules: accessContext.modules,
         isAdmin: userRecord?.is_tenant_admin || false
-      }, 1); // Priority 1
+      }, 1);
 
       return res.json({ success: true, message: 'Access granted. User is now ACTIVE.' });
     } catch (err) {
@@ -329,7 +328,7 @@ export class AdminController {
     }
   }
 
-  // Fetch system audit logs
+  // Fetches system audit logs
   static async getAuditLogs(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -420,7 +419,7 @@ export class AdminController {
     }
   }
 
-  // Revoke a role from a single user
+  // Revokes a role from a single user
   static async revokeRoleAccess(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -491,7 +490,7 @@ export class AdminController {
     }
   }
 
-  // Update a single user's Read/Write access level from the table dropdown
+  // Updates a single user's Read/Write access level from the table dropdown
   static async updateModuleAccessLevel(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const adminId = req.user?.userId;
@@ -537,7 +536,6 @@ export class AdminController {
     } catch (err) { next(err); }
   }
 
-  // --- ADD TO RBAC SECTION ---
   static async updateRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const roleId = req.params.roleId as string;
@@ -589,10 +587,10 @@ export class AdminController {
         return res.status(400).json({ error: 'Operation denied: You cannot force reset your own master password.' });
       }
 
-      // 1. Revoke the long-lived refresh token in PostgreSQL
+      // Revokes the long-lived refresh token in PostgreSQL
       const revokedSession = await QueryService.revokeSession(tenantId, tokenId as string);
 
-      // 2. Blacklist the user in Redis to instantly kill any active Access Tokens
+      // Blacklists the user in Redis to instantly kill any active Access Tokens
       if (revokedSession && revokedSession.user_id) {
         // Set expiry to 15 minutes (900 seconds) so Redis cleans up automatically
         await redisClient.setEx(`bl:tenant:${tenantId}:${revokedSession.user_id}`, 900, 'revoked');
@@ -625,25 +623,26 @@ export class AdminController {
         return res.status(400).json({ error: 'Operation denied: You cannot force reset your own master password.' });
       }
 
-      // 1. Fetch the target user's email
+      // Fetches the target user's email
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       if (!userRecord || !userRecord.email) {
         return res.status(404).json({ error: 'User not found in directory' });
       }
 
-      // 2. Scramble the password (use a highly secure random hash so they cannot log in)
+      // Scrambles the password
       const randomScramble = await CryptoService.hashPassword(CryptoService.generateRandomToken());
       await QueryService.updateUserPassword(userRecord.email, randomScramble);
 
-      // 3. Nuke all database sessions for this user
+      // Nukes all database sessions for this user
       await QueryService.revokeAllUserTokensInWorkspace(userId, tenantId);
-      // 4. Blacklist the user in Redis to instantly kill live Access Tokens
+      
+      // Blacklists the user in Redis to instantly kill live Access Tokens
       await redisClient.setEx(`bl:tenant:${tenantId}:${userId}`, 900, 'revoked');
 
-      // 5. Send the notification email (NOT an OTP)
+      // Sends the notification email (NOT an OTP)
       await EmailService.sendForceResetNotification(userRecord.email);
 
-      // 6. Log the severe security action
+      // Logs the severe security action
       await QueryService.logEvent(
         tenantId,
         adminId || null,
@@ -673,17 +672,17 @@ export class AdminController {
       
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 1. Delete the user's blacklist/lockout record from Redis
+      // Deletes the user's blacklist/lockout record from Redis
       const redisKey = `bl:tenant:${tenantId}:${userId}`;
       await redisClient.del(redisKey);
 
-      // 2. Fetch the user's email to notify them
+      // Fetches the user's email to notify them
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       if (userRecord && userRecord.email) {
         await EmailService.sendLockoutClearedEmail(userRecord.email);
       }
 
-      // 3. Log the security action
+      // Logs the security action
       await QueryService.logEvent(
         tenantId,
         adminId || null,
@@ -708,7 +707,6 @@ export class AdminController {
 
       const settings = await QueryService.getTenantSettings(tenantId);
       
-      // Check active entitlements
       const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
       const webhookEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'webhooksIntegration');
 
@@ -728,17 +726,17 @@ export class AdminController {
     }
   }
 
-  // 1. STAGING PHASE: Just save the file to disk and return the URL
+  // STAGING PHASE: Just saves the file to disk and return the URL
   static async uploadWorkspaceLogo(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'No image file provided' });
       }
 
-      // Generate the public URL path that React will use for the live preview
+      // Generates the public URL path that React will use for the live preview
       const logoUrl = `/uploads/${req.file.filename}`;
 
-      // We are NOT touching the database here anymore!
+      // We are NOT touching the database here
       return res.json({ 
         success: true, 
         message: 'Logo staged for preview',
@@ -758,19 +756,19 @@ export class AdminController {
       const { name, customDomain, logoUrl, themeColor } = req.body;
       if (!name) return res.status(400).json({ error: 'Company Name is required' });
 
-      // Fetch current settings to check if the logo was actually replaced
+      // Fetches current settings to check if the logo was actually replaced
       const currentTenant = await QueryService.getTenantSettings(tenantId);
 
-      // Check Entitlements to see what they are actually allowed to save
+      // Checks Entitlements to see what they are actually allowed to save
       const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
 
-      // SMART FILTER: Only accept incoming premium values if they have the tier
-      // Otherwise, securely revert to the previous values from the database
+      // Only accepts incoming premium values if they have the tier
+      // Otherwise, securely reverts to the previous values from the database
       const finalLogoUrl = themeEntitlement.isAllowed ? logoUrl : currentTenant.logo_url;
       const finalThemeColor = themeEntitlement.isAllowed ? themeColor : currentTenant.theme_color;
       const finalCustomDomain = themeEntitlement.isAllowed ? customDomain : currentTenant.custom_domain;
 
-      // Obliterate the old image from the hard drive ONLY if it was legally replaced
+      // Obliterates the old image from the hard drive ONLY if it was legally replaced
       if (currentTenant && currentTenant.logo_url && currentTenant.logo_url !== finalLogoUrl) {
         if (currentTenant.logo_url.startsWith('/uploads/')) {
           const oldFilePath = path.join(process.cwd(), 'public', currentTenant.logo_url);
@@ -778,7 +776,7 @@ export class AdminController {
         }
       }
 
-      // Commit the final state to PostgreSQL
+      // Commits the final state to PostgreSQL
       const updatedSettings = await QueryService.updateTenantSettings(tenantId, {
         name,
         customDomain: finalCustomDomain,
@@ -799,7 +797,7 @@ export class AdminController {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 1. Fetch Subscription Data
+      // Fetch Subscriptiones Data
       const subQuery = `
         SELECT ts.plan_code, ts.subscription_status, pd.name as plan_name, pd.monthly_price_usd, pd.tier_rank
         FROM tenant_subscriptions ts
@@ -808,7 +806,7 @@ export class AdminController {
       `;
       const subRes = await pool.query(subQuery, [tenantId]);
 
-      // Fallback in case the tenant lacks a subscription row entirely
+      // Fallbacks in case the tenant lacks a subscription row entirely
       const subscriptionData = subRes.rows.length > 0 ? subRes.rows[0] : {
          plan_code: 'FREE_TIER',
          subscription_status: 'ACTIVE',
@@ -817,13 +815,13 @@ export class AdminController {
          tier_rank: 0
       };
 
-      // 2. Fetch MAU Limits
+      // Fetches MAU Limits
       const mauQuota = await QueryService.getTenantMauQuota(tenantId);
       
-      // 3. Fetch API Limits
+      // Fetches API Limits
       const apiQuota = await QueryService.getTenantApiQuota(tenantId);
       
-      // 4. Fetch LIVE API usage directly from Redis
+      // Fetches LIVE API usage directly from Redis
       const currentMonth = new Date().toISOString().slice(0, 7); 
       const apiUsageKey = `quota:api_usage:${tenantId}:${currentMonth}`;
       const currentApiUsageStr = await redisClient.get(apiUsageKey);
@@ -832,7 +830,7 @@ export class AdminController {
         subscription: subRes.rows[0],
         usage: {
           mau: { 
-            // Safely check if mauQuota exists before reading current_usage
+            // Safely checks if mauQuota exists before reading current_usage
             current: mauQuota?.current_usage ? parseInt(mauQuota.current_usage.toString(), 10) : 0,
             max: mauQuota?.max_allowed ?? null 
           },
@@ -870,7 +868,7 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       if (!planCode) return res.status(400).json({ error: 'Target plan code required' });
 
-      // Fetch the new plan details to get the name and limits for the email
+      // Fetches the new plan details to get the name and limits for the email
       const planQuery = 'SELECT name, max_mau, max_api_requests FROM plan_definitions WHERE code = $1';
       const planRes = await pool.query(planQuery, [planCode]);
       
@@ -879,7 +877,7 @@ export class AdminController {
       }
       const newPlan = planRes.rows[0];
 
-      // Mock Checkout: Directly update the tenant's plan
+      // Mock Checkout: Directly updates the tenant's plan
       await pool.query(
         'UPDATE tenant_subscriptions SET plan_code = $1 WHERE tenant_id = $2',
         [planCode, tenantId]
@@ -890,11 +888,11 @@ export class AdminController {
         tenantId, req.user?.userId || null, 'SUBSCRIPTION_UPGRADED', req.ip || '127.0.0.1', 'System', { newPlan: planCode }
       );
 
-      // CRITICAL: Flush the Redis cache so the Quota Engine instantly recognizes the new limits
+      // We flush the Redis cache so the Quota Engine instantly recognizes the new limits
       await redisClient.del(`quota:api_limit:${tenantId}`);
-      await redisClient.del(`entitlement:${tenantId}:*`); // Flush entitlement cache
+      await redisClient.del(`entitlement:${tenantId}:*`);
 
-      // Dispatch Upgrade Emails to Workspace Admins
+      // Dispatches Upgrade Emails to Workspace Admins
       try {
         const admins = await QueryService.getTenantAdmins(tenantId);
         for (const admin of admins) {
@@ -925,7 +923,7 @@ export class AdminController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context invalid' });
       if (!url) return res.status(400).json({ error: 'Webhook URL is required' });
 
-      // Generate the HMAC signing secret
+      // Generates the HMAC signing secret
       const signingSecret = CryptoService.generateWebhookSecret();
 
       const endpoint = await QueryService.createWebhookEndpoint(tenantId, url, signingSecret, events);
@@ -996,14 +994,14 @@ export class AdminController {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 1. Pre-flight Identies
+      // Pre-flight Identies
       const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
       const syncTargetUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
 
-      // 2. Pre-flight Dead-Letters (Audits, Roles, etc.)
+      // Pre-flight Dead-Letters (Audits, Roles, etc.)
       const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
 
-      // Sum the total pending actions
+      // Sums the total pending actions
       const totalPending = syncTargetUsers.length + failedDeliveries.length;
 
       return res.json({
@@ -1026,7 +1024,7 @@ export class AdminController {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 🛡️ DDOS / SPAM PROTECTION: 60-Second Redis Cooldown Lock
+      // DDOS / SPAM PROTECTION: 60-Second Redis Cooldown Lock
       const lockKey = `lock:sgc_sync:${tenantId}`;
       const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 60, NX: true });
 
@@ -1071,10 +1069,9 @@ export class AdminController {
       const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
 
       for (const delivery of failedDeliveries) {
-        // Reset the attempts ledger in the database
+        // Resets the attempts ledger in the database
         await QueryService.resetDeliveryLog(delivery.id);
         
-        // Use the clean abstraction layer!
         await EventDispatcherService.resurrect(
           tenantId,
           delivery.event_type,
@@ -1086,7 +1083,7 @@ export class AdminController {
         dispatchedCount++;
       }
 
-      // ✨ EARLY EXIT
+      // EARLY EXIT
       if (dispatchedCount === 0) {
         await redisClient.del(lockKey); 
         return res.json({

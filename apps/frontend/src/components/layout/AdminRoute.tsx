@@ -8,7 +8,7 @@ export const AdminRoute = () => {
   if (isLoading) return null;
 
   if (!user?.isAdmin) {
-    // If a normal user tries to access an admin route, kick them to their dashboard
+    // If a normal user tries to access an admin route, it kicks them to their dashboard
     return <Navigate to="/" replace />;
   }
 

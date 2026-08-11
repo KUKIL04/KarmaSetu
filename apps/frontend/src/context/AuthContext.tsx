@@ -1,7 +1,6 @@
 import React, { createContext, useState, useEffect, type ReactNode } from 'react';
 import { AuthAPI } from '../api/auth.api';
 
-// 🚀 UPDATED: Added tenantId and the Profile Flags
 export interface User {
   id: string;
   tenantId: string;
@@ -62,7 +61,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
-  // Fetch using the public branding endpoint to avoid 403 errors
+  // Fetches using the public branding endpoint to avoid 403 errors
   const fetchAndApplyBranding = async (forceTenantId?: string) => {
     try {
       let currentTenantId = forceTenantId;
@@ -103,13 +102,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (storedToken && storedUser) {
         try {
           setUser(JSON.parse(storedUser));
-          // Instantly apply cached branding to avoid UI flicker
           if (storedSettings) {
             const parsedSettings = JSON.parse(storedSettings);
             setTenantSettings(parsedSettings);
             if (parsedSettings.themeColor) applyTheme(parsedSettings.themeColor);
           }
-          // Fetch fresh settings in the background to sync any cross-device changes
           fetchAndApplyBranding();
         } catch (error) {
           localStorage.removeItem('accessToken');
@@ -142,7 +139,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken'); 
     localStorage.removeItem('user');
-    localStorage.removeItem('tenantSettings'); // Clear branding on logout
+    localStorage.removeItem('tenantSettings');
     setUser(null);
     setTenantSettings(null);
     window.location.href = '/login';

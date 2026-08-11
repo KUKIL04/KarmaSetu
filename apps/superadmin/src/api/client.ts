@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-// Create a clean instance for public routes (Login, Refresh) to avoid interceptor loops
+// Creates a clean instance for public routes (Login, Refresh) to avoid interceptor loops
 export const publicAdminClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1',
   headers: {
@@ -15,7 +15,7 @@ export const adminApiClient = axios.create({
   },
 });
 
-// Request Interceptor: Inject the SuperAdmin JWT
+// Request Interceptor: Injects the SuperAdmin JWT
 adminApiClient.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('superadmin_access_token');
@@ -35,10 +35,9 @@ adminApiClient.interceptors.response.use(
     const currentPath = window.location.pathname;
     const isLoginRequest = originalRequest?.url?.includes('/login');
 
-    // 1. Silent Refresh Logic
-    // Trigger only on 401s that are NOT login attempts and haven't already been retried
+    // Silent Refresh Logic
     if (!isLoginRequest && error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true; // Mark as retried to prevent infinite loops
+      originalRequest._retry = true; // Marks as retried to prevent infinite loops
 
       try {
         console.warn('🔄 SuperAdmin token expired. Attempting silent refresh...');
@@ -46,27 +45,27 @@ adminApiClient.interceptors.response.use(
         const refreshToken = localStorage.getItem('superadmin_refresh_token');
         if (!refreshToken) throw new Error('No refresh token found');
 
-        // Request a new access token using the public client
+        // Requests a new access token using the public client
         const refreshResponse = await publicAdminClient.post('/auth/refresh', { refreshToken });
 
-        // Save the new access token
+        // Saves the new access token
         const newAccessToken = refreshResponse.data.accessToken;
         localStorage.setItem('superadmin_access_token', newAccessToken);
 
-        // Update the failed request with the fresh token and replay it
+        // Updates the failed request with the fresh token and replay it
         originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         return adminApiClient(originalRequest);
 
       } catch (refreshError) {
-        // 2. Complete Session Failure
+        // Complete Session Failure
         console.error('🔒 SuperAdmin refresh token invalid or expired. Forcing logout.');
         
-        // Wipe SuperAdmin state
+        // Wipes SuperAdmin state
         localStorage.removeItem('superadmin_access_token');
         localStorage.removeItem('superadmin_refresh_token');
         localStorage.removeItem('superadmin_user');
         
-        // Protect public routes from being redirected continuously
+        // Protects public routes from being redirected continuously
         if (currentPath !== '/login') {
           window.location.href = '/login';
         }
@@ -74,7 +73,7 @@ adminApiClient.interceptors.response.use(
       }
     }
 
-    // 3. Fallback for non-refreshable 401s or 403s (Forbidden/Blacklisted)
+    // Fallbacks for non-refreshable 401s or 403s (Forbidden/Blacklisted)
     if (!isLoginRequest && (error.response?.status === 401 || error.response?.status === 403)) {
       localStorage.removeItem('superadmin_access_token');
       localStorage.removeItem('superadmin_refresh_token');

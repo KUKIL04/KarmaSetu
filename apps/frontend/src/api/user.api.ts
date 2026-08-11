@@ -15,10 +15,10 @@ export const UserAPI = {
   },
   updatePlatformProfile: async (data: { firstName: string; middleName?: string; lastName: string; mobileNo?: string }) => {
     const response = await apiClient.put('/user/platform-profile', data);
-    return response.data; // Returns { success, accessToken, user }
+    return response.data;
   },
   completeProfile: async (customProfileData: any) => {
     const response = await apiClient.post('/user/complete-profile', { customProfileData });
-    return response.data; // Returns { success, accessToken }
+    return response.data; 
   }
 };

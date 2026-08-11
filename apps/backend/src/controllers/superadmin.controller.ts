@@ -7,7 +7,7 @@ import { redisClient } from '../db/redis.js';
 
 export class SuperAdminController {
   
-  // 1. Get Platform Metrics (MAU, Active Tenants, Total API Calls)
+  // Get Platform Metrics (MAU, Active Tenants, Total API Calls)
   static async getPlatformStats(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const stats = await pool.query(`
@@ -18,7 +18,7 @@ export class SuperAdminController {
       `);
 
 
-      // 2. Fetch live telemetry from Redis
+      // Fetches live telemetry from Redis
       const [
         globalCalls, 
         globalErrors,
@@ -54,7 +54,7 @@ export class SuperAdminController {
     }
   }
 
-  // 2. List All Tenants with Billing/Subscription Info
+  // Lists All Tenants with Billing/Subscription Info
   static async listTenants(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const query = `
@@ -75,7 +75,7 @@ export class SuperAdminController {
     }
   }
 
-  // 3. Fetch a single workspace with live metrics
+  // Fetches a single workspace with live metrics
   static async getTenant(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const { tenantId } = req.params;
@@ -102,7 +102,7 @@ export class SuperAdminController {
     }
   }
 
-  // 4. The True Kill Switch
+  // The Tenant Kill Switch
   static async updateTenantStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.params.tenantId as string;
@@ -112,7 +112,7 @@ export class SuperAdminController {
         return res.status(400).json({ error: 'Invalid status provided.' });
       }
 
-      // 1. Update Persistent DB State
+      // Updatea Persistent DB State
       const query = `
         UPDATE tenants 
         SET status = $1, updated_at = CURRENT_TIMESTAMP 
@@ -125,26 +125,25 @@ export class SuperAdminController {
         return res.status(404).json({ error: 'Tenant not found.' });
       }
 
-      // 2. THE LETHAL INJECTION: Update Redis to block/allow traffic instantly
+      // THE LETHAL INJECTION: Updates Redis to block/allow traffic instantly
       const redisKey = `tenant:frozen:${tenantId}`;
       if (status === 'FROZEN') {
-        // Set an indefinite flag in Redis that this workspace is dead
         await redisClient.set(redisKey, 'true');
 
-        // NUKE ALL REFRESH TOKENS FOR THIS TENANT
+        // NUKES ALL REFRESH TOKENS FOR THIS TENANT
         await pool.query('UPDATE refresh_tokens SET is_revoked = TRUE WHERE tenant_id = $1', [tenantId]);
       } else {
-        // Remove the block
+        // Removes the block
         await redisClient.del(redisKey);
       }
 
-      // 3. Log to Immutable Ledger
+      // Logs to Immutable Ledger
       await pool.query(`
         INSERT INTO superadmin_audit_logs (actor_id, target_tenant_id, action, ip_address)
         VALUES ($1, $2, $3, $4)
       `, [req.user?.userId, tenantId, `TENANT_${status}`, req.ip]);
 
-      // 4. Trigger Notifications to all Workspace Admins
+      // Triggers Notifications to all Workspace Admins
       try {
         const admins = await QueryService.getTenantAdmins(tenantId);
         for (const admin of admins) {
@@ -164,10 +163,10 @@ export class SuperAdminController {
     }
   }
 
-  // 4. List All Global Users
+  // Lists All Global Users
   static async listGlobalUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // Fetch all users and count how many workspaces they belong to
+      // Fetches all users and count how many workspaces they belong to
       const query = `
         SELECT u.id, u.email, u.first_name, u.last_name, u.created_at,
                COUNT(wm.tenant_id) as workspace_count
@@ -179,7 +178,7 @@ export class SuperAdminController {
       `;
       const result = await pool.query(query);
 
-      // Enterprise Optimization: Fetch all blacklist statuses from Redis in a single pipeline
+      // Enterprise Optimization: Fetches all blacklist statuses from Redis in a single pipeline
       const userIds = result.rows.map(u => `bl:user:${u.id}`);
       let blacklistStatuses: (string | null)[] = [];
       
@@ -187,10 +186,10 @@ export class SuperAdminController {
         blacklistStatuses = await redisClient.mGet(userIds);
       }
       
-      // Map the Redis data back to the PostgreSQL data
+      // Maps the Redis data back to the PostgreSQL data
       const enrichedUsers = result.rows.map((user, index) => ({
         ...user,
-        is_blacklisted: !!blacklistStatuses[index] // True if key exists
+        is_blacklisted: !!blacklistStatuses[index]
       }));
 
       return res.json(enrichedUsers);
@@ -199,7 +198,7 @@ export class SuperAdminController {
     }
   }
 
-  // 5. Global Blacklist Toggle
+  // Global Blacklist Toggle
   static async blacklistUser(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const { userId } = req.params;
@@ -212,28 +211,27 @@ export class SuperAdminController {
       const redisKey = `bl:user:${userId}`;
 
       if (isBlacklisted) {
-        // 1. Write the permanent blockade to Redis
+        // Writes the permanent blockade to Redis
         await redisClient.set(redisKey, 'blacklisted_by_superadmin');
         
-        // 2. Terminate all persistent sessions in the database
+        // Terminates all persistent sessions in the database
         await pool.query('UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1', [userId]);
       } else {
-        // 1. Lift the blockade
+        // Lifts the blockade
         await redisClient.del(redisKey);
       }
 
-      // 3. Log to Immutable Ledger
+      // Logs to Immutable Ledger
       await pool.query(`
         INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
         VALUES ($1, $2, $3)
       `, [req.user?.userId, isBlacklisted ? 'GLOBAL_BLACKLIST_APPLIED' : 'GLOBAL_BLACKLIST_LIFTED', req.ip]);
 
-      // 4. NEW: Send Email Notification
+      // Send Email Notification
       try {
         const userRes = await pool.query('SELECT email FROM users WHERE id = $1', [userId]);
         if (userRes.rows.length > 0) {
           const targetEmail = userRes.rows[0].email;
-          // Dynamically pass the EmailService method
           await EmailService.sendGlobalBlacklistNotification(targetEmail, isBlacklisted);
         }
       } catch (emailErr) {
@@ -250,7 +248,7 @@ export class SuperAdminController {
     }
   } 
   
-  // 6. Fetch SuperAdmin Audit Ledger
+  // Fetches SuperAdmin Audit Ledger
   static async getAuditLogs(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const query = `
@@ -268,10 +266,10 @@ export class SuperAdminController {
     }
   }
 
-  // 7. Get Deep Telemetry (Slow Queries, etc.)
+  // Get Deep Telemetry (Slow Queries, etc.)
   static async getSystemTelemetry(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // Fetch the entire slow query buffer from Redis (capped at 50 in our interceptor)
+      // Fetches the entire slow query buffer from Redis (capped at 50 in our interceptor)
       const slowQueriesRaw = await redisClient.lRange('telemetry:db:slow_queries', 0, -1);
       
       const slowQueries = slowQueriesRaw.map(q => {
@@ -285,14 +283,14 @@ export class SuperAdminController {
     }
   }
 
-  // 8. Flush Telemetry Caches
+  // Flush Telemetry Caches
   static async flushTelemetry(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // Safely delete ONLY the telemetry tracking keys, leaving user sessions intact
+      // Safely deletes ONLY the telemetry tracking keys, leaving user sessions intact
       await redisClient.del('telemetry:db:slow_queries');
       await redisClient.set('telemetry:db:slow_query_count', '0');
 
-      // Log this action to the immutable ledger
+      // Logs this action to the immutable ledger
       await pool.query(`
         INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
         VALUES ($1, $2, $3)

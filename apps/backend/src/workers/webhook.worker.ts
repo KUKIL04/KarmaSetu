@@ -3,7 +3,7 @@ import * as crypto from 'crypto';
 import { bullmqConnection } from '../db/redis.js';
 import { QueryService } from '../services/query.service.js';
 
-// Initialize the queue using your existing Redis connection
+// Initialize the queue using our existing Redis connection
 export const webhookQueue = new Queue('webhook_dispatch', { connection: bullmqConnection });
 
 export const startWebhookWorker = () => {
@@ -13,11 +13,11 @@ export const startWebhookWorker = () => {
     const { tenantId, event, data, endpointId, deliveryLogId } = job.data;
 
     try {
-      // 1. Fetch Endpoint Config via QueryService
+      // Fetches Endpoint Config via QueryService
       const endpoint = await QueryService.getWebhookEndpointCredentials(endpointId);
       if (!endpoint) throw new Error('Webhook endpoint is inactive or deleted.');
 
-      // 2. Construct & Sign Payload
+      // Constructs & Signs Payload
       const payloadString = JSON.stringify({
         event,
         timestamp: new Date().toISOString(),
@@ -27,7 +27,7 @@ export const startWebhookWorker = () => {
       const hmac = crypto.createHmac('sha256', endpoint.signing_secret);
       const signature = `sha256=${hmac.update(payloadString).digest('hex')}`;
 
-      // 3. Dispatch using Native Fetch (No Axios needed!)
+      // Dispatches using Native Fetch
       const response = await fetch(endpoint.url, {
         method: 'POST',
         headers: {
@@ -36,21 +36,21 @@ export const startWebhookWorker = () => {
           'X-Signature': signature,
         },
         body: payloadString,
-        signal: AbortSignal.timeout(5000) // Native 5-second enterprise timeout
+        signal: AbortSignal.timeout(5000)
       });
 
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
       }
 
-      // 4. Mark Success
+      // Mark Success
       await QueryService.updateDeliveryLogSuccess(deliveryLogId, response.status);
       console.log(`✅ [Webhook Worker] Delivered ${event} to Tenant ${tenantId}`);
 
     } catch (error: any) {
       const statusCode = error.name === 'TimeoutError' ? 408 : 500; // Map timeouts to 408
       
-      // Update attempts (assuming current attempt is the 3rd if it throws here)
+      // Update attempts (we are assuming current attempt is the 3rd if it throws here)
       const attempts = await QueryService.updateDeliveryLogFailure(deliveryLogId, statusCode, false);
 
       if (attempts >= 3) {

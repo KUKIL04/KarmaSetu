@@ -26,7 +26,7 @@ export class QueryService {
     const res = await pool.query(query, values);
     const newTenant = res.rows[0];
 
-    // 2. Automatically provision the default FREE_TIER subscription
+    // Automatically provisions the default FREE_TIER subscription
     await pool.query(`
       INSERT INTO tenant_subscriptions (tenant_id, plan_code, subscription_status)
       VALUES ($1, 'FREE_TIER', 'ACTIVE')
@@ -177,7 +177,7 @@ export class QueryService {
       [userId, tenantId]
     );
     let rawData = res.rows[0]?.custom_profile_data || {};
-    // Ensure postgres stringified JSON is parsed into a real object
+    // Ensures postgres stringified JSON is parsed into a real object
     if (typeof rawData === 'string') {
       try { rawData = JSON.parse(rawData); } catch(e) { rawData = {}; }
     }
@@ -206,14 +206,22 @@ export class QueryService {
   // Joined workspace_memberships to filter by tenant and get status
   static async getUsersByTenant(tenantId: string) {
     const query = `
-      SELECT u.id, u.email, u.first_name, u.last_name, wm.status, wm.is_tenant_admin, wm.joined_at as created_at
+      SELECT u.id, u.email, u.first_name, u.middle_name, u.last_name, u.mobile_no, wm.status, wm.is_tenant_admin, wm.joined_at as created_at, wm.custom_profile_data
       FROM users u
       JOIN workspace_memberships wm ON u.id = wm.user_id
       WHERE wm.tenant_id = $1
       ORDER BY wm.joined_at DESC;
     `;
     const res = await pool.query(query, [tenantId]);
-    return res.rows;
+    
+    // Ensures postgres stringified JSON is parsed into a real object for the frontend
+    return res.rows.map(row => {
+      let customData = row.custom_profile_data || {};
+      if (typeof customData === 'string') {
+        try { customData = JSON.parse(customData); } catch (e) { customData = {}; }
+      }
+      return { ...row, custom_profile_data: customData };
+    });
   }
 
   // Joined workspace_memberships to verify tenant connection
@@ -252,7 +260,7 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // Fetch password hash to verify current password during a change request
+  // Fetches password hash to verify current password during a change request
   static async getUserPasswordHashById(userId: string) {
     const res = await pool.query('SELECT email, password_hash FROM users WHERE id = $1', [userId]);
     return res.rows[0];
@@ -280,13 +288,13 @@ export class QueryService {
   }
 
   static async cleanupExpiredTokens() {
-    // 1. Clean up dead refresh tokens
+    // Cleans up dead refresh tokens
     const tokenQuery = `
       DELETE FROM refresh_tokens 
       WHERE is_revoked = TRUE OR expires_at < CURRENT_TIMESTAMP;
     `;
     
-    // 2. Clean up dead invitations (Expired naturally, or already accepted)
+    // Cleans up dead invitations (Expired naturally, or already accepted)
     const inviteQuery = `
       DELETE FROM invitations 
       WHERE status IN ('EXPIRED', 'ACCEPTED') OR expires_at < CURRENT_TIMESTAMP;
@@ -346,13 +354,13 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // Check if a human exists in the global matrix (without tenant context)
+  // Checks if a human exists in the global matrix (without tenant context)
   static async getGlobalUserByEmail(email: string) {
     const res = await pool.query('SELECT id, first_name FROM users WHERE email = $1', [email]);
     return res.rows[0];
   }
 
-  // Check a user's specific membership status in a workspace
+  // Checks a user's specific membership status in a workspace
   static async getWorkspaceMembership(userId: string, tenantId: string) {
     const res = await pool.query(
       'SELECT status FROM workspace_memberships WHERE user_id = $1 AND tenant_id = $2',
@@ -361,7 +369,7 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // Add a user to a workspace
+  // Adds a user to a workspace
   static async addWorkspaceMembership(userId: string, tenantId: string, status: 'PENDING' | 'ACTIVE' | 'SUSPENDED') {
     const query = `
       INSERT INTO workspace_memberships (user_id, tenant_id, status)
@@ -408,7 +416,7 @@ export class QueryService {
     await pool.query(query, [userId, moduleId, assignedBy, accessLevel]);
   }
 
-  // Checked status via workspace_memberships instead of users table
+  // Checks status via workspace_memberships instead of users table
   static async getUserAccessibleModules(userId: string, tenantId: string) {
     const query = `
       SELECT m.id, m.name, m.description 
@@ -422,7 +430,6 @@ export class QueryService {
     return res.rows;
   }
 
-  // --- Add under Modules & Assigning Access ---
   static async updateModule(tenantId: string, moduleId: string, name: string, description: string) {
     const query = `
       UPDATE modules SET name = $1, description = $2 
@@ -440,7 +447,6 @@ export class QueryService {
     return res.rows[0];
   }
 
-  // --- Add under RBAC (ROLES & PERMISSIONS) ---
   static async updateRole(tenantId: string, roleId: string, name: string, description: string) {
     const query = `
       UPDATE roles SET name = $1, description = $2 
@@ -629,7 +635,7 @@ export class QueryService {
 
   // --- FAT TOKEN CONTEXT AGGREGATOR ---
   static async getUserAccessContext(userId: string, tenantId: string) {
-    // 1. Fetch Assigned Roles
+    // 1. Fetches Assigned Roles
     const rolesRes = await pool.query(
       `SELECT r.name 
        FROM roles r
@@ -638,7 +644,7 @@ export class QueryService {
       [userId, tenantId]
     );
     
-    // 2. Fetch Assigned Modules with Access Levels
+    // 2. Fetches Assigned Modules with Access Levels
     const modulesRes = await pool.query(
       `SELECT m.name, um.access_level 
        FROM modules m
@@ -828,14 +834,14 @@ export class QueryService {
   }
 
   static async pruneWebhookLedger() {
-    // 1. Delete all non-sync standard logs older than 30 days
+    // 1. Deletes all non-sync standard logs older than 30 days
     await pool.query(`
       DELETE FROM webhook_delivery_logs 
       WHERE event_type != 'identity.sync.forced' 
       AND created_at < NOW() - INTERVAL '30 days'
     `);
 
-    // 2. The Smart Prune: Delete duplicate SUCCESS syncs, keeping only the latest 1 per user
+    // 2. Deletes duplicate SUCCESS syncs, keeping only the latest 1 per user
     const pruneQuery = `
       WITH RankedLogs AS (
         SELECT id,

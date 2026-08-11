@@ -27,7 +27,7 @@ export interface AuthenticatedRequest extends Request {
   };
 }
 
-// Ensure user has valid JWT and is not blacklisted
+// Ensures user has valid JWT and is not blacklisted
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const authHeader = req.headers.authorization;
@@ -37,7 +37,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
 
     const token = authHeader.split(' ')[1];
     
-    // 1. Verify JWT cryptographically
+    // Verifies JWT cryptographically
     const decodedPayload = CryptoService.verifyAccessToken(token);
 
     if (!decodedPayload) {
@@ -45,6 +45,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     }
 
     // --- THE PROGRESSIVE PROFILING TRAP ---
+
     // Whitelist the endpoints required to fix the profile or log out safely
     const isWhitelistedRoute = 
       req.originalUrl.includes('/user/complete-profile') || 
@@ -65,7 +66,8 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     }
 
     // --- THE ENTERPRISE KILL SWITCH CHECK ---
-    // If the user isn't the SuperAdmin, check if their workspace is frozen
+
+    // If the user isn't the SuperAdmin, we check if their workspace is frozen
     if (decodedPayload.tenantId !== 'SYSTEM') {
       const isFrozen = await redisClient.get(`tenant:frozen:${decodedPayload.tenantId}`);
       if (isFrozen) {
@@ -76,13 +78,13 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       }
     }
 
-    // --- 1. GLOBAL BLACKLIST CHECK (SuperAdmin Only) ---
+    // --- GLOBAL BLACKLIST CHECK (SuperAdmin Only) ---
     const isGloballyBlacklisted = await redisClient.get(`bl:user:${decodedPayload.userId}`);
     if (isGloballyBlacklisted) {
       return res.status(401).json({ error: 'Unauthorized: Platform access permanently revoked.' });
     }
 
-    // --- 2. TENANT BLACKLIST CHECK (Workspace Admins) ---
+    // --- TENANT BLACKLIST CHECK (Workspace Admins) ---
     if (decodedPayload.tenantId !== 'SYSTEM') {
       const isTenantBlacklisted = await redisClient.get(`bl:tenant:${decodedPayload.tenantId}:${decodedPayload.userId}`);
       if (isTenantBlacklisted) {
@@ -90,7 +92,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       }
     }
 
-    // 3. Attach payload and proceed
+    // Attaches payload and proceed
     req.user = decodedPayload;
     next();
   } catch (error) {
@@ -99,7 +101,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 };
 
-// Guard to enforce that only Tenant Admins (HR) can manage the dashboard
+// Guards to enforce that only Tenant Admins (HR) can manage the dashboard
 export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.user) {
     return res.status(401).json({ error: 'Authentication required' });
@@ -112,13 +114,11 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
   next();
 };
 
-// THE NEW CONTROL PLANE GUARD
 export async function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.user) {
     return res.status(401).json({ error: 'Authentication required' });
   }
 
-  // Double-check the database to ensure privileges weren't revoked mid-session
   try {
     const dbCheck = await pool.query(
       'SELECT is_superadmin FROM users WHERE id = $1', 
@@ -126,7 +126,6 @@ export async function requireSuperAdmin(req: AuthenticatedRequest, res: Response
     );
 
     if (dbCheck.rows.length === 0 || !dbCheck.rows[0].is_superadmin) {
-      // Log the unauthorized attempt to the control plane
       console.warn(`CRITICAL: User ${req.user.userId} attempted to access SuperAdmin routes.`);
       return res.status(403).json({ error: 'Platform access denied. SuperAdmin clearance required.' });
     }

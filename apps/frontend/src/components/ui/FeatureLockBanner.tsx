@@ -5,7 +5,7 @@ interface FeatureLockBannerProps {
   title: string;
   description: string;
   requiredTier?: string;
-  layout?: 'row' | 'col'; // NEW: Let the parent decide the layout!
+  layout?: 'row' | 'col';
   onUpgrade?: () => void;
 }
 
@@ -13,7 +13,7 @@ export const FeatureLockBanner: React.FC<FeatureLockBannerProps> = ({
   title, 
   description, 
   requiredTier = 'Premium',
-  layout = 'row', // Defaults to row for wide pages like Workspace Settings
+  layout = 'row',
   onUpgrade 
 }) => {
   return (

@@ -1,4 +1,3 @@
-// apps/backend/src/controllers/platform.controller.ts
 import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { redisClient } from '../db/redis.js';
@@ -93,7 +92,7 @@ export class PlatformController {
 
       if (!updatedPlan) return res.status(404).json({ error: 'Plan not found.' });
 
-      // Clear the Redis cache so quotas update immediately for live tenants
+      // Clears the Redis cache so quotas update immediately for live tenants
       await redisClient.flushDb(); 
 
       return res.json({ success: true, plan: updatedPlan });
@@ -119,8 +118,7 @@ export class PlatformController {
       }
 
       // CRITICAL: We must flush the Redis entitlement cache so active tenants immediately feel the change!
-      // (e.g., if a feature moves from Free to Premium, free users lose access instantly)
-      await redisClient.flushDb(); // Or use a Lua script to delete only keys matching 'entitlement:*'
+      await redisClient.flushDb();
 
       return res.json({ 
         success: true, 

@@ -1,4 +1,3 @@
-// apps/superadmin/src/api/superadmin.api.ts
 import { adminApiClient } from './client';
 
 export const SuperAdminAPI = {
@@ -56,7 +55,7 @@ export const SuperAdminAPI = {
     return response.data;
   },
 
-  // --- Entitlement & Feature Flags ---
+  // Entitlement & Feature Flags
   getFeatureMatrix: async () => {
     const response = await adminApiClient.get('/platform/features'); 
     return response.data;

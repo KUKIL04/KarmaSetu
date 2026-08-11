@@ -31,7 +31,7 @@ export function OtpActionInput({ label, targetValue, onSendOtp, onVerifyOtp }: O
     try {
       await onSendOtp(targetValue);
       setStep('SENT');
-      setTimeLeft(60); // Start 60-second countdown
+      setTimeLeft(60);
     } catch (err) {
       setError('Failed to dispatch OTP. Check connection and try again.');
     } finally {

@@ -22,7 +22,7 @@ export class TenantController {
         return res.status(400).json({ error: 'Company Name, Email, and Password are required' });
       }
 
-      // 1. Check for Global Identity FIRST
+      // Checks for Global Identity FIRST
       const existingUserCheck = await pool.query('SELECT * FROM users WHERE email = $1', [adminEmail]);
       const isGlobalIdentity = existingUserCheck.rows.length > 0;
       let targetUserId;
@@ -36,13 +36,13 @@ export class TenantController {
         }
         targetUserId = existingUser.id;
       } else {
-        // Enforce full profile requirements for new users
+        // Enforces full profile requirements for new users
         if (!adminFirstName || !adminLastName || !adminMobile) {
           return res.status(400).json({ error: 'Complete profile data is required for new accounts.' });
         }
       }
 
-      // 2. Safe to create the Tenant (Credentials are valid)
+      // Safe to create the Tenant (Credentials are valid)
       const tenant = await QueryService.createTenant({
         companyName, domain: customDomain, logoUrl, themeColor,
         legalName, taxId, registrationNumber, industry, orgSize,
@@ -51,7 +51,7 @@ export class TenantController {
 
       let finalAdminUser;
 
-      // 3. Connect the Identity
+      // Connects the Identity
       if (isGlobalIdentity) {
         // Map existing user as the ACTIVE admin of the new tenant
         await pool.query(`
@@ -61,7 +61,7 @@ export class TenantController {
 
         finalAdminUser = { id: targetUserId, email: adminEmail };
       } else {
-        // Create brand new user
+        // Creates brand new user
         const passwordHash = await CryptoService.hashPassword(adminPassword);
         finalAdminUser = await QueryService.createUser({
           tenantId: tenant.id,
@@ -78,7 +78,7 @@ export class TenantController {
         });
       }
 
-      // Log the event
+      // Logs the event
       await QueryService.logEvent(tenant.id, finalAdminUser.id, 'TENANT_ONBOARDED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { companyName });
 
       return res.status(201).json({ message: 'Workspace provisioned successfully!', tenant, admin: finalAdminUser });

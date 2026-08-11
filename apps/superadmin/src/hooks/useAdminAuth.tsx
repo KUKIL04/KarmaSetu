@@ -23,7 +23,7 @@ export const AdminAuthProvider = ({ children }: { children: ReactNode }) => {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    // Hydrate session on mount
+    // Hydrates session on mount
     const token = localStorage.getItem('superadmin_access_token');
     const refreshToken = localStorage.getItem('superadmin_refresh_token');
     const storedUser = localStorage.getItem('superadmin_profile');
@@ -34,13 +34,13 @@ export const AdminAuthProvider = ({ children }: { children: ReactNode }) => {
         if (parsedUser.isSuperAdmin) {
           setUser(parsedUser);
         } else {
-          logout(); // Force boot if flag is missing
+          logout();
         }
       } catch {
         logout();
       }
     } else {
-      logout(); // Clean up partial states if any key is missing
+      logout();
     }
     setIsLoading(false);
   }, []);
@@ -49,7 +49,7 @@ export const AdminAuthProvider = ({ children }: { children: ReactNode }) => {
     if (!userData.isSuperAdmin) {
       throw new Error("Access Denied: SuperAdmin clearance required.");
     }
-    // Store both tokens and profile credentials cleanly
+    // Stores both tokens and profile credentials cleanly
     localStorage.setItem('superadmin_access_token', accessToken);
     localStorage.setItem('superadmin_refresh_token', refreshToken);
     localStorage.setItem('superadmin_profile', JSON.stringify(userData));

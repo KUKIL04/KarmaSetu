@@ -11,7 +11,7 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
   const [branding, setBranding] = useState<{name?: string, logoUrl?: string, themeColor?: string}>({});
 
   useEffect(() => {
-    // 1. HELPER: Apply the CSS variables to the document root
+    // Applying the CSS variables to the document root
     const applyThemeToDOM = (themeColor: string) => {
       const root = document.documentElement;
       root.style.setProperty('--theme-500', themeColor);
@@ -24,25 +24,25 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
       root.style.setProperty('--theme-700', adjustColor(themeColor, -40));
     };
 
-    // 2. CHECK URL FOR OAUTH REDIRECT TARGET
+    // CHECKS URL FOR OAUTH REDIRECT TARGET
     const searchParams = new URLSearchParams(window.location.search);
     const targetTenantId = searchParams.get('targetTenantId');
     const inviteToken = searchParams.get('token');
 
     if (targetTenantId) {
-      // DYNAMIC OAUTH FLOW: Fetch the specific tenant's branding from the server
+      // DYNAMIC OAUTH FLOW: Fetches the specific tenant's branding from the server
       AuthAPI.getTenantBranding(targetTenantId)
         .then((data) => {
           setBranding(data);
           if (data.themeColor) applyThemeToDOM(data.themeColor);
         })
         .catch((err) => {
-          // SECURITY PATCH: If the target ID is completely invalid, purge the URL
+          // SECURITY PATCH: If the target ID is completely invalid, it purges the URL
           console.warn('Invalid target tenant ID detected. Stripping parameters.');
           window.location.href = window.location.pathname;
         });
     } else if (inviteToken) {
-      // DYNAMIC INVITE FLOW: Fetch branding from the invite token
+      // DYNAMIC INVITE FLOW: Fetches branding from the invite token
       AuthAPI.verifyInvite(inviteToken)
         .then((data) => {
           const brandingData = {
@@ -58,7 +58,7 @@ export default function AuthLayout({ children, maxWidth = "max-w-[800px]" }: Aut
           console.warn('Invalid invite token for branding.');
         });    
     } else {
-      // STANDARD FLOW: Attempt to grab branding from local cache
+      // STANDARD FLOW: Attempts to grab branding from local cache
       const storedBranding = localStorage.getItem('tenantSettings') || localStorage.getItem('tempBranding');
       if (storedBranding) {
         try {

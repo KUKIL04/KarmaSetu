@@ -98,7 +98,7 @@ export class CryptoService {
     return jwt.sign(payload, PRIVATE_KEY, { 
       algorithm: 'RS256', 
       expiresIn: ACCESS_TOKEN_EXPIRY,
-      keyid: KEY_ID // Tags the token so clients know which public key to use
+      keyid: KEY_ID
     });
   }
 
@@ -128,14 +128,14 @@ export class CryptoService {
 
   // --- API KEY GENERATION ---
   static generateApiKey(): { rawKey: string, keyPrefix: string, keyHash: string } {
-    // Generate 32 bytes of cryptographically secure randomness
+    // Generates 32 bytes of cryptographically secure randomness
     const randomHex = crypto.randomBytes(32).toString('hex');
     const rawKey = `ae_live_${randomHex}`;
     
-    // Extract a prefix so the tenant can identify the key in their UI
+    // Extracts a prefix so the tenant can identify the key in their UI
     const keyPrefix = rawKey.substring(0, 16); 
     
-    // Hash the full key
+    // Hashes the full key
     const keyHash = crypto.createHash('sha256').update(rawKey).digest('hex');
     
     return { rawKey, keyPrefix, keyHash };
@@ -143,14 +143,14 @@ export class CryptoService {
 
   // --- WEBHOOK SECURITY ---
   static generateWebhookSecret(): string {
-    // Generate 24 bytes of cryptographically secure randomness
+    // Generates 24 bytes of cryptographically secure randomness
     const randomHex = crypto.randomBytes(24).toString('hex');
     return `wh_sec_${randomHex}`;
   }
 
   // --- JWKS PUBLIC KEY EXPORT ---
   static getJWKS() {
-    // Convert the PEM Public Key into a standard JWK format
+    // Converts the PEM Public Key into a standard JWK format
     const publicKeyObj = crypto.createPublicKey(PUBLIC_KEY);
     const jwk = publicKeyObj.export({ format: 'jwk' });
     

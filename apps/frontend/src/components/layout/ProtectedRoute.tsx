@@ -11,7 +11,7 @@ export const ProtectedRoute = () => {
   }
 
   if (!isAuthenticated || !user) {
-    // Redirect them to login, but remember where they were trying to go
+    // Redirects them to login, but remembers where they were trying to go
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

@@ -2,7 +2,6 @@ import { Request, Response, NextFunction } from 'express';
 import { CryptoService } from '../services/crypto.service.js';
 import { pool } from '../db/index.js';
 
-// Extend Express Request to hold the Machine-to-Machine context
 export interface ApiKeyRequest extends Request {
   tenantId?: string;
 }
@@ -15,10 +14,10 @@ export async function requireApiKey(req: ApiKeyRequest, res: Response, next: Nex
       return res.status(401).json({ error: 'Missing or malformed API Key. Expected format: sk_live_...' });
     }
 
-    // 1. Hash the incoming key to safely look it up in the database
+    // Hashes the incoming key to safely look it up in the database
     const keyHash = CryptoService.hashToken(rawApiKey);
 
-    // 2. Query the database to find the tenant owner
+    // Queries the database to find the tenant owner
     const result = await pool.query(
       'SELECT tenant_id FROM api_keys WHERE key_hash = $1',
       [keyHash]
@@ -30,13 +29,12 @@ export async function requireApiKey(req: ApiKeyRequest, res: Response, next: Nex
 
     const tenantId = result.rows[0].tenant_id;
 
-    // 3. (Optional but recommended) Fire-and-forget timestamp update for auditing
     pool.query(
       'UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE key_hash = $1',
       [keyHash]
     ).catch(err => console.error('Failed to update API key timestamp:', err));
 
-    // 4. Attach the Tenant ID and proceed to the controller!
+    // Attaches the Tenant ID and proceed to the controller!
     req.tenantId = tenantId;
     next();
   } catch (error) {

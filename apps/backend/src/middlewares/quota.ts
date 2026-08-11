@@ -13,7 +13,7 @@ export const requireQuota = (resource: 'MAU' | 'API_CALLS') => {
       if (tenantId === 'SYSTEM') return next(); // SuperAdmin bypass
 
       // =====================================
-      // 1. ACTIVE USER (MAU) ENFORCEMENT
+      // ACTIVE USER (MAU) ENFORCEMENT
       // =====================================
       if (resource === 'MAU') {
         const quota = await QueryService.getTenantMauQuota(tenantId);
@@ -30,10 +30,10 @@ export const requireQuota = (resource: 'MAU' | 'API_CALLS') => {
       }
 
       // =====================================
-      // 2. API CALLS ENFORCEMENT (Redis-backed)
+      // API CALLS ENFORCEMENT (Redis-backed)
       // =====================================
       if (resource === 'API_CALLS') {
-        // 2a. Fetch the limit from Redis Cache (or fallback to DB)
+        // Fetches the limit from Redis Cache
         const limitCacheKey = `quota:api_limit:${tenantId}`;
         let maxAllowedStr = await redisClient.get(limitCacheKey);
 
@@ -53,19 +53,18 @@ export const requireQuota = (resource: 'MAU' | 'API_CALLS') => {
 
         const maxAllowed = parseInt(maxAllowedStr as string, 10);
 
-        // 2b. Generate a Monthly Billing Key (e.g., api_usage:tenant123:2026-07)
+        // Generates a Monthly Billing Key (e.g., api_usage:tenant123:2026-07)
         const currentMonth = new Date().toISOString().slice(0, 7); 
         const usageKey = `quota:api_usage:${tenantId}:${currentMonth}`;
 
-        // 2c. Atomically increment the usage counter
+        // Atomically increments the usage counter
         const currentUsage = await redisClient.incr(usageKey);
 
-        // If this is a new month/key, ensure it expires naturally to save RAM
         if (currentUsage === 1) {
           await redisClient.expire(usageKey, 60 * 60 * 24 * 35); // 35 days
         }
 
-        // 2d. Evaluate Limit
+        // Evaluates Limit
         if (currentUsage > maxAllowed) {
           return res.status(429).json({
             error: 'Too Many Requests',

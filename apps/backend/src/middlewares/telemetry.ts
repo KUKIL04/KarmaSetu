@@ -10,14 +10,14 @@ export const edgeTelemetry = (req: Request, res: Response, next: NextFunction) =
       const diff = process.hrtime(start);
       const latency = (diff[0] * 1e3 + diff[1] * 1e-6).toFixed(2); // Latency in ms
       
-      // 1. Increment Global Live Counters
+      // Increments Global Live Counters
       await redisClient.incr('telemetry:global:api_calls');
       
       if (res.statusCode >= 500) {
         await redisClient.incr('telemetry:global:errors');
       }
 
-      // 2. Extract Tenant Identity for Metering
+      // Extracts Tenant Identity for Metering
       let tenantId = 'ANONYMOUS';
       const authHeader = req.headers.authorization;
       
@@ -30,11 +30,11 @@ export const edgeTelemetry = (req: Request, res: Response, next: NextFunction) =
             tenantId = decoded.tenantId;
           }
         } catch (e) {
-          // Ignore malformed tokens; auth middleware handles the rejection
+          // We ignore malformed tokens; auth middleware handles the rejection
         }
       }
 
-      // 3. Buffer Tenant Consumption in Redis (Ignore SuperAdmins and Public traffic)
+      // Buffers Tenant Consumption in Redis (Ignore SuperAdmins and Public traffic)
       if (tenantId !== 'ANONYMOUS' && tenantId !== 'SYSTEM') {
          await redisClient.hIncrBy('telemetry:tenant_api_buffer', tenantId, 1);
       }

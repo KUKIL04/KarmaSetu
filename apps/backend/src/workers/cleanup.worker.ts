@@ -1,6 +1,6 @@
 import { QueryService } from '../services/query.service.js';
 
-// Run the sweep every 12 hours
+// Run the sweep every 5 hours
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; 
 
 export const startCleanupWorker = () => {
@@ -14,7 +14,7 @@ export const startCleanupWorker = () => {
       // Prune Webhook Ledger Bloat
       const prunedLogs = await QueryService.pruneWebhookLedger();
 
-      // Use fallback to 0 if the counts happen to be null
+      // Fallback to 0 if the counts happen to be null
       const totalDeleted = (tokensDeleted ?? 0) + (invitesDeleted ?? 0);
       
       if (totalDeleted > 0) {

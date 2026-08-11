@@ -5,7 +5,7 @@ import { pool } from '../db/index.js';
 
 export class ApiKeyController {
   
-  // 1. Generate a new Server-to-Server Key
+  // Generate a new Server-to-Server Key
   static async createKey(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -14,7 +14,7 @@ export class ApiKeyController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       if (!name) return res.status(400).json({ error: 'A name is required for this API Key (e.g., "Production Server")' });
 
-      // Check if a key with this name already exists for this tenant
+      // Checks if a key with this name already exists for this tenant
       const checkRes = await pool.query(
         'SELECT id FROM api_keys WHERE tenant_id = $1 AND name = $2', 
         [tenantId, name]
@@ -26,14 +26,14 @@ export class ApiKeyController {
       // Generate the cryptographic key
       const { rawKey, keyPrefix, keyHash } = CryptoService.generateApiKey();
 
-      // Store ONLY the hash and the prefix
+      // Stores ONLY the hash and the prefix
       const insertRes = await pool.query(`
         INSERT INTO api_keys (tenant_id, name, key_prefix, key_hash)
         VALUES ($1, $2, $3, $4)
         RETURNING id, name, key_prefix, created_at
       `, [tenantId, name, keyPrefix, keyHash]);
 
-      // Return the raw key EXACTLY ONCE. The tenant must copy it now.
+      // Returns the raw key EXACTLY ONCE. The tenant must copy it now.
       return res.status(201).json({
         success: true,
         message: 'API Key generated successfully. Please copy it now, as it will never be displayed again.',
@@ -45,7 +45,7 @@ export class ApiKeyController {
     }
   }
 
-  // 2. List all keys for the Dashboard (Safe, only shows prefixes)
+  // 2. Lists all keys for the Dashboard (Safe, only shows prefixes)
   static async listKeys(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -64,7 +64,7 @@ export class ApiKeyController {
     }
   }
 
-  // 3. Revoke/Delete an API Key
+  // 3. Revokes/Deletes an API Key
   static async revokeKey(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;

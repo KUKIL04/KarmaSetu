@@ -5,7 +5,7 @@ import { CryptoService } from '../services/crypto.service.js';
 import { AuthController } from './auth.controller.js';
 
 export class UserController {
-  // Check current profile status (Useful for the Waiting Room)
+  // Checks current profile status (Useful for the Waiting Room)
   static async getMyProfile(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -22,7 +22,7 @@ export class UserController {
     }
   }
 
-  // Fetch only the modules explicitly assigned to this user
+  // Fetches only the modules explicitly assigned to this user
   static async getMyModules(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -37,7 +37,7 @@ export class UserController {
     }
   }
 
-  // --- FETCH SCHEMA FOR PROGRESSIVE PROFILING ---
+  // --- FETCHES SCHEMA FOR PROGRESSIVE PROFILING ---
   static async getOnboardingSchema(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
@@ -59,17 +59,17 @@ export class UserController {
       
       if (!userId || !tenantId) return res.status(401).json({ error: 'Unauthorized' });
 
-      // 1. Validate against current schema
+      // Validates against current schema
       const tenantContext = await QueryService.getTenantOnboardingContext(tenantId);
 
       if (AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, customProfileData)) {
         return res.status(400).json({ error: 'Please fill out all required fields.' });
       }
 
-      // 2. Save data
+      // Saves data
       await QueryService.updateUserProfileData(userId, tenantId, customProfileData);
       
-      // 3. Issue a FRESH, untrapped JWT instantly!
+      // Issues a FRESH, untrapped JWT instantly!
       const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       
@@ -104,10 +104,10 @@ export class UserController {
       if (!userId || !tenantId) return res.status(401).json({ error: 'Unauthorized' });
       if (!firstName || !lastName) return res.status(400).json({ error: 'First and Last name are required.' });
 
-      // Update core user record
+      // Updates core user record
       const updatedUser = await QueryService.updateUserPlatformDetails(userId, { firstName, middleName, lastName, mobileNo });
 
-      // Re-aggregate context to issue a fresh JWT with updated name claims
+      // Re-aggregates context to issue a fresh JWT with updated name claims
       const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
       const tenantContext = await QueryService.getTenantOnboardingContext(tenantId);
       const profileData = await QueryService.getUserProfileData(userId, tenantId);

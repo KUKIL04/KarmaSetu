@@ -16,7 +16,7 @@ export const requireFeature = (featureKey: string) => {
         return next();
       }
       
-      // High-performance Redis caching (optional but recommended)
+      // High-performance Redis caching
       const cacheKey = `entitlement:${tenantId}:${featureKey}`;
       const cachedResult = await redisClient.get(cacheKey);
 

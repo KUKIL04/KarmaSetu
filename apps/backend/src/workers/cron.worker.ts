@@ -64,10 +64,10 @@ export const startCronWorker = () => {
     try {
       console.log(`📊 [Cron Worker] Starting Write-Behind Ledger Sync...`);
       
-      // The exact month string used in your Redis keys
+      // The exact month string used in our Redis keys
       const currentMonth = new Date().toISOString().slice(0, 7); 
       
-      // Fetch all active subscriptions
+      // Fetches all active subscriptions
       const subRes = await pool.query(`
         SELECT tenant_id, api_request_count, lifetime_api_calls, current_cycle_start 
         FROM tenant_subscriptions
@@ -77,8 +77,7 @@ export const startCronWorker = () => {
         const tenantId = sub.tenant_id;
         const dbCycleStartMonth = new Date(sub.current_cycle_start).toISOString().slice(0, 7);
         
-        // --- 2A. BILLING CYCLE ROLLOVER ---
-        // If the DB's recorded month is older than the current calendar month
+        // --- BILLING CYCLE ROLLOVER ---
         if (dbCycleStartMonth !== currentMonth) {
           await pool.query(`
             UPDATE tenant_subscriptions 
@@ -88,10 +87,10 @@ export const startCronWorker = () => {
           `, [tenantId]);
           
           console.log(`🔄 [Cron Worker] Rolled over billing cycle for Tenant ${tenantId}`);
-          continue; // Skip the sync this iteration, let the new Redis key form naturally
+          continue;
         }
 
-        // --- 2B. DELTA SYNC LOGIC ---
+        // --- DELTA SYNC LOGIC ---
         const usageKey = `quota:api_usage:${tenantId}:${currentMonth}`;
         const redisValStr = await redisClient.get(usageKey);
         
@@ -99,7 +98,6 @@ export const startCronWorker = () => {
         const dbVal = parseInt(sub.api_request_count || '0', 10);
 
         if (redisVal > dbVal) {
-          // NORMAL OPERATION: Redis is ahead. Calculate delta and push to DB.
           const delta = redisVal - dbVal;
           await pool.query(`
             UPDATE tenant_subscriptions 
@@ -109,7 +107,6 @@ export const startCronWorker = () => {
           `, [redisVal, delta, tenantId]);
           
         } else if (redisVal < dbVal) {
-          // AUTO-HEALING: Redis is behind the DB! It likely crashed or dropped data.
           // We restore Redis back to the DB's last known state to prevent billing loss.
           await redisClient.setEx(usageKey, 60 * 60 * 24 * 35, dbVal.toString());
           console.log(`⚠️ [Cron Worker] Restored dropped Redis counter for Tenant ${tenantId} from DB (Value: ${dbVal})`);

@@ -5,9 +5,9 @@ import { useAuth } from '../../hooks/useAuth';
 export function PublicRoute() {
   const { isAuthenticated, isLoading } = useAuth();
 
-  // If your auth hook has a loading state while verifying the token, handle it here
+  // If the auth hook has a loading state while verifying the token, we handle it here
   if (isLoading) {
-    return null; // Or a sleek loading spinner
+    return null;
   }
 
   // If they are already logged in, bounce them to the dashboard

@@ -28,17 +28,17 @@ export class OtpController {
         return res.status(400).json({ error: 'Target and OTP are required' });
       }
 
-      // 1. Validate the code strictly via Redis
+      // Validates the code strictly via Redis
       await OtpService.verifyOtp(target, type, otp);
 
-      // 2. The Smart Identity Check (Only for Emails)
+      // Identity Check (Only for Emails)
       let userExists = false;
       if (type === 'EMAIL') {
         const check = await pool.query('SELECT id FROM users WHERE email = $1', [target]);
         userExists = check.rows.length > 0;
       }
 
-      // Return the userExists flag for the frontend to dynamically adjust the UI
+      // Returns the userExists flag for the frontend to dynamically adjust the UI
       return res.json({ 
         success: true, 
         message: 'Verification successful',
@@ -46,7 +46,7 @@ export class OtpController {
       });
 
     } catch (err: any) {
-      // Intercept known client-side errors and return a 400 status directly
+      // Intercepts known client-side errors and return a 400 status directly
       if (err.message === 'Invalid OTP' || err.message === 'OTP has expired or does not exist') {
         return res.status(400).json({ error: err.message });
       }

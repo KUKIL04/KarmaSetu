@@ -9,7 +9,7 @@ const router: Router = Router();
 // SECURITY WALL: All routes in this file REQUIRE a valid Server-to-Server API Key
 router.use(requireApiKey);
 
-// QUOTA WALL: Increment and verify API usage for ALL routes below this line
+// QUOTA WALL: Increments and verifies API usage for ALL routes below this line
 router.use(requireQuota('API_CALLS'));
 
 // Directory Management

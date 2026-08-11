@@ -1,8 +1,8 @@
 import { createClient } from 'redis';
-import { Redis } from 'ioredis'; // Keep this installed via npm/pnpm
+import { Redis } from 'ioredis';
 
 // ---------------------------------------------------------
-// 1. YOUR EXISTING CLIENT (Leaves your current code untouched)
+// EXISTING CLIENT
 // ---------------------------------------------------------
 export const redisClient = createClient({
   url: 'redis://localhost:6380' 
@@ -18,10 +18,10 @@ export const initializeRedis = async () => {
 };
 
 // ---------------------------------------------------------
-// 2. YOUR NEW BULLMQ CLIENT (Strictly for background workers)
+// NEW BULLMQ CLIENT (Strictly for background workers)
 // ---------------------------------------------------------
 export const bullmqConnection = new Redis('redis://localhost:6380', {
-  maxRetriesPerRequest: null // Note: BullMQ strictly requires this setting!
+  maxRetriesPerRequest: null
 });
 
 bullmqConnection.on('error', (err: Error) => console.error('❌ BullMQ Redis Error', err));

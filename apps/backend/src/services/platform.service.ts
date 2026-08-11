@@ -5,7 +5,7 @@ import { redisClient } from '../db/redis.js';
 export class PlatformService {
   
   static async getGlobalStats() {
-    // Execute Raw SQL for persistent metrics
+    // Executes Raw SQL for persistent metrics
     const statsQuery = `
       SELECT 
         (SELECT COUNT(*) FROM tenants WHERE status = 'ACTIVE') as active_tenants,
@@ -14,7 +14,7 @@ export class PlatformService {
     `;
     const stats = await pool.query(statsQuery);
 
-    // Fetch live telemetry from Redis
+    // Fetches live telemetry from Redis
     const [
       globalCalls, 
       globalErrors,
@@ -56,18 +56,14 @@ export class PlatformService {
   }
 
   static async flushTelemetry(actorId: string, ipAddress: string) {
-    // Safely delete ONLY telemetry keys
     await redisClient.del('telemetry:db:slow_queries');
     await redisClient.set('telemetry:db:slow_query_count', '0');
 
-    // Immutable Ledger Audit
     await pool.query(`
       INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
       VALUES ($1, $2, $3)
     `, [actorId, 'TELEMETRY_FLUSHED', ipAddress]);
   }
-
-  // Add inside PlatformService class
 
   // --- ENTITLEMENT & FEATURE FLAG MANAGEMENT ---
 
@@ -144,7 +140,6 @@ export class PlatformService {
     const res = await pool.query(query, [minPlanCode, featureKey]);
 
     if (res.rows.length > 0) {
-      // Security: Log the platform-level configuration change
       await pool.query(`
         INSERT INTO superadmin_audit_logs (actor_id, action, metadata, ip_address)
         VALUES ($1, $2, $3, $4)

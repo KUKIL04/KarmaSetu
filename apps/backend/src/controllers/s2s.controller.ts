@@ -8,16 +8,15 @@ import { redisClient } from '../db/redis.js';
 
 export class S2SController {
   
-  // 1. Invite User via Server-to-Server API
+  // Invite User via Server-to-Server API
   static async inviteUser(req: ApiKeyRequest, res: Response, next: NextFunction) {
     try {
-      // TypeScript Fix: Cast to string
       const tenantId = req.tenantId as string; 
       const { email, expireHours } = req.body;
 
       if (!tenantId || !email) return res.status(400).json({ error: 'Tenant ID and Email are required.' });
 
-      // 1. SMART CHECK: Does this human already exist in the global matrix?
+      // Checks if this human already exist in the global matrix
       const existingUser = await QueryService.getGlobalUserByEmail(email);
       
       if (existingUser) {
@@ -44,11 +43,11 @@ export class S2SController {
         return res.json({ success: true, existingUser: true, message: 'Existing user mapped to Waiting Room and notified.' });
       }
 
-      // 2. NEW USER: Generate standard invitation link
+      // NEW USER: Generates standard invitation link
       const rawToken = CryptoService.generateRandomToken();
       const tokenHash = CryptoService.hashToken(rawToken);
 
-      // Robustly parse expireHours to prevent NaN evaluation
+      // Robustly parses expireHours to prevent NaN evaluation
       let parsedHours = parseInt(String(expireHours), 10);
       if (isNaN(parsedHours)) {
         parsedHours = 24; // Fallback safely if SDK passes invalid data types
@@ -71,21 +70,18 @@ export class S2SController {
     }
   }
 
-  // 2. Suspend User via Server-to-Server API
+  // Suspend User via Server-to-Server API
   static async suspendUser(req: ApiKeyRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
       
-      // TypeScript Fix: Explicitly cast the parameter to string
       const userId = req.params.userId as string;
 
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // The string cast ensures this correctly targets your QueryService method
       const updated = await QueryService.updateUserStatus(userId, tenantId, 'SUSPENDED');
       if (!updated) return res.status(404).json({ error: 'User not found in this workspace.' });
 
-      // The string cast ensures this satisfies the parameter requirement
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       if (userRecord && userRecord.email) {
         await EmailService.sendStatusChangeEmail(userRecord.email, 'SUSPENDED');
@@ -102,7 +98,7 @@ export class S2SController {
     }
   }
 
-  // 3. Fetch Audit Logs via Server-to-Server API
+  // Fetches Audit Logs via Server-to-Server API
   static async getAuditLogs(req: ApiKeyRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
@@ -110,7 +106,6 @@ export class S2SController {
 
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // Now utilizing the built-in limit parameter of getAuditLogs
       const logs = await QueryService.getAuditLogs(tenantId, limit); 
 
       return res.json({ success: true, logs });
@@ -119,7 +114,7 @@ export class S2SController {
     }
   }
 
-  // 4. Webhook Registration via Server-to-Server API
+  // Webhook Registration via Server-to-Server API
   static async registerWebhook(req: ApiKeyRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
@@ -129,7 +124,7 @@ export class S2SController {
         return res.status(400).json({ error: 'Tenant context and URL are required.' });
       }
 
-      // Generate a secure, unique HMAC signing secret for this endpoint
+      // Generates a secure, unique HMAC signing secret for this endpoint
       const signingSecret = CryptoService.generateWebhookSecret();
 
       const endpoint = await QueryService.createWebhookEndpoint(tenantId, url, signingSecret, events);
@@ -147,7 +142,7 @@ export class S2SController {
     }
   }
 
-  // 5. Emergency SGC Sync via Server-to-Server API
+  // Emergency SGC Sync via Server-to-Server API
   static async syncUser(req: ApiKeyRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.tenantId as string;
@@ -155,7 +150,7 @@ export class S2SController {
 
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      // 1. Fetch the absolute latest state from the database
+      // Fetches the absolute latest state from the database
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       if (!userRecord) {
         return res.status(404).json({ error: 'User not found in this workspace.' });
@@ -163,19 +158,19 @@ export class S2SController {
 
       const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
 
-      // 2. Construct the SCIM-compliant Sync Payload
+      // Constructs the SCIM-compliant Sync Payload
       const syncPayload = {
         userId: userRecord.id,
         email: userRecord.email,
         firstName: userRecord.first_name,
         lastName: userRecord.last_name,
-        status: userRecord.status, // ACTIVE, SUSPENDED, PENDING
+        status: userRecord.status,
         roles: accessContext.roles,
         modules: accessContext.modules,
         isAdmin: userRecord.is_tenant_admin
       };
 
-      // 3. Dispatch directly to the webhook queue, bypassing regular event triggers
+      // Dispatches directly to the webhook queue, bypassing regular event triggers
       await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload);
 
       await QueryService.logEvent(tenantId, null, 'API_SGC_SYNC_TRIGGERED', req.ip || '0.0.0.0', 'AuthEntry Node SDK', { targetUserId: userId });
@@ -197,16 +192,16 @@ export class S2SController {
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       if (!userId) return res.status(400).json({ error: 'User ID parameter is required' });
 
-      // 1. Fetch user base record
+      // Fetches user base record
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
       if (!userRecord) {
         return res.status(404).json({ error: 'User not found in this workspace directory.' });
       }
 
-      // 2. Aggregate Roles & Modules
+      // Aggregates Roles & Modules
       const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
 
-      // 3. Return aggregated S2S user object
+      // Returns aggregated S2S user object
       return res.json({
         success: true,
         user: {

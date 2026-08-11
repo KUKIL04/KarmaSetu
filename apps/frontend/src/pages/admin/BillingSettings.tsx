@@ -41,7 +41,7 @@ export default function BillingSettings() {
       await AdminAPI.upgradePlan(planCode);
       notify('success', 'Plan upgraded successfully. Limits have been expanded.');
       setShowConfirmModal(null);
-      await fetchData(); // Refresh data
+      await fetchData();
     } catch (err: any) {
       notify('error', err.response?.data?.error || 'Upgrade failed.');
     } finally {

@@ -8,7 +8,7 @@ router.get('/jwks.json', (req: Request, res: Response) => {
   try {
     const jwks = CryptoService.getJWKS();
     
-    // Set caching headers so external servers don't hammer your DB
+    // Sets caching headers so external servers don't hammer our DB
     res.setHeader('Cache-Control', 'public, max-age=86400'); // Cache for 24 hours
     return res.json(jwks);
   } catch (error) {

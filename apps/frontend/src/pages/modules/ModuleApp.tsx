@@ -32,6 +32,7 @@ export default function ModuleApp() {
   
   // Platform Form State
   const [platformForm, setPlatformForm] = useState({ firstName: '', middleName: '', lastName: '', mobileNo: '' });
+  const [initialPlatformForm, setInitialPlatformForm] = useState({ firstName: '', middleName: '', lastName: '', mobileNo: '' });
   const [initialMobile, setInitialMobile] = useState('');
   const [isPhoneVerified, setIsPhoneVerified] = useState(true);
   const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
@@ -40,6 +41,8 @@ export default function ModuleApp() {
   const [onboardingSchema, setOnboardingSchema] = useState<any[]>([]);
   const [isSchemaFetched, setIsSchemaFetched] = useState(false);
   const [customProfileData, setCustomProfileData] = useState<Record<string, any>>({});
+  const [initialCustomData, setInitialCustomData] = useState<Record<string, any>>({});
+
   const [profileState, setProfileState] = useState({ isLoading: false, error: '', success: false });
 
   // Handle clicking outside to close profile dropdown
@@ -76,12 +79,14 @@ export default function ModuleApp() {
         // Safely pre-fill the secure platform data
         const fetchedMobile = profileRes?.mobile_no || '';
         setInitialMobile(fetchedMobile);
-        setPlatformForm({
+        const freshPlatformData = {
           firstName: profileRes?.first_name || user?.firstName || '',
           middleName: profileRes?.middle_name || '',
           lastName: profileRes?.last_name || user?.lastName || '',
           mobileNo: fetchedMobile
-        });
+        };
+        setPlatformForm(freshPlatformData);
+        setInitialPlatformForm(freshPlatformData);
 
         // HYDRATE THE CUSTOM PROFILE DATA SO IT IS NOT BLANK
         let fetchedCustomData = profileRes?.custom_profile_data || {};
@@ -89,6 +94,7 @@ export default function ModuleApp() {
           try { fetchedCustomData = JSON.parse(fetchedCustomData); } catch (e) { fetchedCustomData = {}; }
         }
         setCustomProfileData(fetchedCustomData);
+        setInitialCustomData(fetchedCustomData);
 
         // Progressive Profiling Check AFTER data loads
         if (user?.isProfileIncomplete && schema.length > 0) {
@@ -121,12 +127,14 @@ export default function ModuleApp() {
 
       const fetchedMobile = profileRes?.mobile_no || '';
       setInitialMobile(fetchedMobile);
-      setPlatformForm({
+      const freshPlatformData = {
         firstName: profileRes?.first_name || user?.firstName || '',
         middleName: profileRes?.middle_name || '',
         lastName: profileRes?.last_name || user?.lastName || '',
         mobileNo: fetchedMobile
-      });
+      };
+      setPlatformForm(freshPlatformData);
+      setInitialPlatformForm(freshPlatformData);
 
       // HYDRATE THE CUSTOM PROFILE DATA SO IT IS NOT BLANK
       let fetchedCustomData = profileRes?.custom_profile_data || {};
@@ -134,6 +142,7 @@ export default function ModuleApp() {
         try { fetchedCustomData = JSON.parse(fetchedCustomData); } catch (e) { fetchedCustomData = {}; }
       }
       setCustomProfileData(fetchedCustomData);
+      setInitialCustomData(fetchedCustomData);
 
       // Reset Verification States for the fresh modal
       setIsPhoneOtpSent(false);
@@ -159,6 +168,8 @@ export default function ModuleApp() {
 
     try {
       const res = await UserAPI.updatePlatformProfile(platformForm);
+      setInitialPlatformForm(platformForm);
+
       const currentRefresh = localStorage.getItem('refreshToken') || '';
       
       if (res.user) {
@@ -170,7 +181,7 @@ export default function ModuleApp() {
         setProfileState({ isLoading: false, error: '', success: false });
       }, 2000);
     } catch (err: any) {
-      setProfileState({ isLoading: false, error: err.response?.data?.error || 'Failed to update platform details.', success: false });
+        setProfileState({ isLoading: false, error: err.response?.data?.error || 'Failed to update platform details.', success: false });
     }
   };
 
@@ -180,6 +191,8 @@ export default function ModuleApp() {
     setProfileState({ isLoading: true, error: '', success: false });
     try {
       const res = await UserAPI.completeProfile(customProfileData);
+      setInitialCustomData(customProfileData);
+
       const currentRefresh = localStorage.getItem('refreshToken') || '';
       
       if (res.user) {
@@ -565,9 +578,18 @@ export default function ModuleApp() {
                     ) : (
                       <button type="button" onClick={() => setIsProfileModalOpen(false)} className="w-full sm:flex-1 py-3 text-slate-700 bg-lightgray hover:bg-slate-200 font-bold rounded-xl text-xs uppercase tracking-widest transition-colors shrink-0">Cancel</button>
                     )}
-                    <button type="submit" disabled={profileState.isLoading} className="w-full sm:flex-1 shine-btn py-3 text-white font-bold rounded-xl text-xs uppercase tracking-widest disabled:opacity-50 shrink-0">
-                      {profileState.isLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Save Identity'}
-                    </button>
+                    {(() => {
+                      const isPlatformDirty = JSON.stringify(platformForm) !== JSON.stringify(initialPlatformForm);
+                      return (
+                        <button 
+                          type="submit" 
+                          disabled={profileState.isLoading || !isPlatformDirty} // 🚀 FIX
+                          className="w-full sm:flex-1 shine-btn py-3 text-white font-bold rounded-xl text-xs uppercase tracking-widest disabled:opacity-50 shrink-0"
+                        >
+                          {profileState.isLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Save Identity'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </form>
 
@@ -647,9 +669,18 @@ export default function ModuleApp() {
                       </button>
                     )}
 
-                    <button type="submit" disabled={profileState.isLoading || onboardingSchema.length === 0} className="w-full sm:flex-1 shine-btn py-3.5 text-white font-bold rounded-xl text-xs uppercase tracking-widest disabled:opacity-50 shrink-0">
-                      {profileState.isLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Save Details'}
-                    </button>
+                    {(() => {
+                      const isCompanyDirty = JSON.stringify(customProfileData) !== JSON.stringify(initialCustomData);
+                      return (
+                        <button 
+                          type="submit" 
+                          disabled={profileState.isLoading || onboardingSchema.length === 0 || !isCompanyDirty} // 🚀 FIX
+                          className="w-full sm:flex-1 shine-btn py-3.5 text-white font-bold rounded-xl text-xs uppercase tracking-widest disabled:opacity-50 shrink-0"
+                        >
+                          {profileState.isLoading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : 'Save Details'}
+                        </button>
+                      );
+                    })()}
                   </div>
                 </form>
 

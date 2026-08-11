@@ -9,7 +9,7 @@ const router: Router = Router();
 router.use(requireAuth);
 router.use(requireSuperAdmin);
 
-// Analytics & Telemetry (Routed to new Platform Controller)
+// Analytics & Telemetry
 router.get('/stats', PlatformController.getPlatformStats);
 router.get('/telemetry', PlatformController.getSystemTelemetry);
 router.post('/telemetry/flush', PlatformController.flushTelemetry);

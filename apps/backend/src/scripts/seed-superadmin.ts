@@ -1,32 +1,23 @@
-// apps/backend/src/scripts/seed-superadmin.ts
 import 'dotenv/config';
 import { pool } from '../db/index.js';
-import { redisClient } from '../db/redis.js';
 import { CryptoService } from '../services/crypto.service.js';
 import { initializeRedis, redisClient } from '../db/redis.js';
 
 async function seedSuperAdmin() {
   const email = 'admin@authentry.com';
-  const password = 'rootpassword123'; // The default login password
+  const password = 'rootpassword123';
 
   console.log(`\n⚙️  Initializing SuperAdmin Seed Protocol...`);
   console.log(`📧 Target Email: ${email}`);
 
   try {
-<<<<<<< HEAD
-    if (!redisClient.isOpen) {
-      await redisClient.connect();
-    }
-
-=======
-    // 1. Establish Redis connection for telemetry utilities
+    // Establishes Redis connection for telemetry utilities
     await initializeRedis();
 
-    // 2. Hash the password (telemetry will now succeed)
->>>>>>> 9d219aa (Super admin ui refinement!)
+    // Hashes the password
     const hash = await CryptoService.hashPassword(password);
     
-    // 3. Upsert the SuperAdmin into the global identity matrix
+    // Upserts the SuperAdmin into the global identity matrix
     const query = `
       INSERT INTO users (
         email, password_hash, first_name, last_name, 

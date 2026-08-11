@@ -9,6 +9,7 @@ import { useNavigate } from 'react-router-dom';
 
 export default function WorkspaceSettings() {
   const [formData, setFormData] = useState({ name: '', customDomain: '', logoUrl: '', themeColor: '#C7923E' });
+  const [initialFormData, setInitialFormData] = useState({ name: '', customDomain: '', logoUrl: '', themeColor: '#C7923E' });
   const [tenantId, setTenantId] = useState<string>('');
   const [locks, setLocks] = useState<Record<string, boolean>>({});
 
@@ -53,12 +54,14 @@ export default function WorkspaceSettings() {
       const data = await AdminAPI.getSettings();
       if (data) { 
         setTenantId(data.id); 
-        setFormData({ 
+        const freshData = { 
           name: data.name || '', 
           customDomain: data.customDomain || '', 
           logoUrl: data.logoUrl || '', 
           themeColor: data.themeColor || '#C7923E' 
-        });
+        };
+        setFormData(freshData);
+        setInitialFormData(freshData);
         if (data.locks) {
           setLocks(data.locks);
         }
@@ -130,6 +133,7 @@ export default function WorkspaceSettings() {
     setIsSaving(true);
     try { 
       await AdminAPI.updateSettings(formData); 
+      setInitialFormData(formData);
       notify('success', 'Workspace settings updated.'); 
       await refreshBranding(); 
     } catch (err: any) { 
@@ -250,45 +254,52 @@ export default function WorkspaceSettings() {
                 </div>
               )}
               <div className={`transition-all duration-300 ${locks.customTheme ? 'opacity-40 pointer-events-none select-none grayscale-[50%]' : ''}`}>
-                <form onSubmit={handleSubmit} className="space-y-8 w-full relative z-10">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 w-full">
-                    <InputField label="Company Name" name="name" value={formData.name} onChange={handleChange} required icon={<Building2 />} />
-                    <InputField label="Custom Domain" name="customDomain" placeholder="app.yourcompany.com" value={formData.customDomain} onChange={handleChange} icon={<Globe />} />
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 w-full">
-                    <div className="w-full">
-                      <label className="block text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Corporate Logo</label>
-                      <div {...getRootProps()} className={`inner-depth p-4 sm:p-6 rounded-2xl sm:rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 w-full ${isDragActive ? 'border-gamboge-500 bg-gamboge-50/50' : 'border-transparent hover:bg-slate-100'}`}>
-                        <input {...getInputProps()} disabled={locks.customTheme} />
-                        {isUploading ? (
-                          <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-gamboge-500 animate-spin mb-2 shrink-0" />
-                        ) : formData.logoUrl ? (
-                          <div className="relative group w-full flex justify-center">
-                            <img src={formData.logoUrl.startsWith('http') ? formData.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${formData.logoUrl}`} alt="Logo Preview" className="h-12 sm:h-16 object-contain mb-2 rounded-lg" />
-                            <div className="absolute inset-0 bg-slate-900/50 rounded-lg opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity"><span className="text-white text-[10px] font-bold uppercase tracking-widest">Replace</span></div>
+                {/* Check if form differs from initial state */}
+                {(() => {
+                  const isBrandDirty = JSON.stringify(formData) !== JSON.stringify(initialFormData);
+                  
+                  return (
+                    <form onSubmit={handleSubmit} className="space-y-8 w-full relative z-10">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 w-full">
+                        <InputField label="Company Name" name="name" value={formData.name} onChange={handleChange} required icon={<Building2 />} />
+                        <InputField label="Custom Domain" name="customDomain" placeholder="app.yourcompany.com" value={formData.customDomain} onChange={handleChange} icon={<Globe />} />
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8 w-full">
+                        <div className="w-full">
+                          <label className="block text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Corporate Logo</label>
+                          <div {...getRootProps()} className={`inner-depth p-4 sm:p-6 rounded-2xl sm:rounded-3xl flex flex-col items-center justify-center text-center cursor-pointer transition-all border-2 w-full ${isDragActive ? 'border-gamboge-500 bg-gamboge-50/50' : 'border-transparent hover:bg-slate-100'}`}>
+                            <input {...getInputProps()} disabled={locks.customTheme} />
+                            {isUploading ? (
+                              <Loader2 className="w-6 h-6 sm:w-8 sm:h-8 text-gamboge-500 animate-spin mb-2 shrink-0" />
+                            ) : formData.logoUrl ? (
+                              <div className="relative group w-full flex justify-center">
+                                <img src={formData.logoUrl.startsWith('http') ? formData.logoUrl : `${import.meta.env.VITE_API_URL?.replace('/api/v1', '')}${formData.logoUrl}`} alt="Logo Preview" className="h-12 sm:h-16 object-contain mb-2 rounded-lg" />
+                                <div className="absolute inset-0 bg-slate-900/50 rounded-lg opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity"><span className="text-white text-[10px] font-bold uppercase tracking-widest">Replace</span></div>
+                              </div>
+                            ) : (
+                              <UploadCloud className={`w-8 h-8 sm:w-10 sm:h-10 mb-3 shrink-0 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
+                            )}
+                            <p className="text-xs sm:text-sm font-bold text-slate-700">{isDragActive ? 'Drop image here...' : formData.logoUrl ? 'Update Logo' : 'Drag & Drop Logo'}</p>
+                            <p className="text-[9px] sm:text-[10px] text-slate-500 font-semibold uppercase tracking-widest mt-1">PNG, JPG, SVG (Max 5MB)</p>
                           </div>
-                        ) : (
-                          <UploadCloud className={`w-8 h-8 sm:w-10 sm:h-10 mb-3 shrink-0 ${isDragActive ? 'text-gamboge-600' : 'text-slate-400'}`} />
-                        )}
-                        <p className="text-xs sm:text-sm font-bold text-slate-700">{isDragActive ? 'Drop image here...' : formData.logoUrl ? 'Update Logo' : 'Drag & Drop Logo'}</p>
-                        <p className="text-[9px] sm:text-[10px] text-slate-500 font-semibold uppercase tracking-widest mt-1">PNG, JPG, SVG (Max 5MB)</p>
+                        </div>
+                        <div className="w-full">
+                          <label className="block text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Brand Theme Color</label>
+                          <div className="flex space-x-3 group relative w-full">
+                            <div className="absolute left-4 top-3.5 bg-lightgray rounded-lg z-10 pointer-events-none shrink-0"><Palette className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" /></div>
+                            <input type="color" name="themeColor" disabled={locks.customTheme} value={formData.themeColor} onChange={handleChange} className="h-[48px] sm:h-[52px] w-12 sm:w-16 rounded-xl sm:rounded-2xl cursor-pointer embossed-input p-1.5 pl-7 sm:pl-8 shrink-0" />
+                            <input type="text" name="themeColor" disabled={locks.customTheme} value={formData.themeColor} onChange={handleChange} className="flex-1 w-full embossed-input px-3 sm:px-4 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold text-slate-700 uppercase tracking-widest outline-none min-w-0" />
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="w-full">
-                      <label className="block text-[10px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-3 ml-1">Brand Theme Color</label>
-                      <div className="flex space-x-3 group relative w-full">
-                        <div className="absolute left-4 top-3.5 bg-lightgray rounded-lg z-10 pointer-events-none shrink-0"><Palette className="w-4 h-4 sm:w-5 sm:h-5 text-slate-400 group-focus-within:text-gamboge-500 transition-colors" /></div>
-                        <input type="color" name="themeColor" disabled={locks.customTheme} value={formData.themeColor} onChange={handleChange} className="h-[48px] sm:h-[52px] w-12 sm:w-16 rounded-xl sm:rounded-2xl cursor-pointer embossed-input p-1.5 pl-7 sm:pl-8 shrink-0" />
-                        <input type="text" name="themeColor" disabled={locks.customTheme} value={formData.themeColor} onChange={handleChange} className="flex-1 w-full embossed-input px-3 sm:px-4 rounded-xl sm:rounded-2xl text-xs sm:text-sm font-bold text-slate-700 uppercase tracking-widest outline-none min-w-0" />
+                      <div className="pt-6 border-t border-slate-300/50 flex justify-end">
+                        <button type="submit" disabled={isSaving || locks.customTheme || !isBrandDirty} className="shine-btn flex items-center justify-center py-3 sm:py-4 px-6 sm:px-10 text-white font-bold rounded-xl sm:rounded-2xl text-xs sm:text-sm tracking-widest uppercase disabled:opacity-50 w-full sm:w-auto shrink-0">
+                          {isSaving ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin mr-2 shrink-0" /> : <Save className="w-4 h-4 sm:w-5 sm:h-5 mr-2 shrink-0" />} <span>Save Configuration</span>
+                        </button>
                       </div>
-                    </div>
-                  </div>
-                  <div className="pt-6 border-t border-slate-300/50 flex justify-end">
-                    <button type="submit" disabled={isSaving || locks.customTheme} className="shine-btn flex items-center justify-center py-3 sm:py-4 px-6 sm:px-10 text-white font-bold rounded-xl sm:rounded-2xl text-xs sm:text-sm tracking-widest uppercase disabled:opacity-50 w-full sm:w-auto shrink-0">
-                      {isSaving ? <Loader2 className="w-4 h-4 sm:w-5 sm:h-5 animate-spin mr-2 shrink-0" /> : <Save className="w-4 h-4 sm:w-5 sm:h-5 mr-2 shrink-0" />} <span>Save Configuration</span>
-                    </button>
-                  </div>
-                </form>
+                    </form>
+                  );
+                })()} 
               </div>  
             </div>
 

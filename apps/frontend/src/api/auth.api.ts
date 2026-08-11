@@ -1,13 +1,13 @@
 import { publicClient, apiClient } from './client';
 
 export const AuthAPI = {
-  // Step 1: Initial authentication
+  // Initial authentication
   login: async (email: string, password: string, redirectUri?: string, targetTenantId?: string) => {
     const response = await publicClient.post('/auth/login', { email, password, redirectUri, targetTenantId });
-    return response.data; // Returns { accessToken, ... } OR { requiresTenantSelection: true, tempToken, tenants }
+    return response.data;
   },
 
-  // Step 2: Workspace resolution (if user belongs to multiple)
+  // Workspace resolution (if user belongs to multiple)
   selectWorkspace: async (tempToken: string, tenantId: string, oldRefreshToken?: string, redirectUri?: string) => {
     const response = await publicClient.post('/auth/select-workspace', { 
       tempToken, 
@@ -18,7 +18,7 @@ export const AuthAPI = {
     return response.data;
   },
 
-  // NEW: Fetch workspaces for the authenticated user
+  // Fetch workspaces for the authenticated user
   getAvailableWorkspaces: async () => {
     const response = await apiClient.get('/auth/workspaces');
     return response.data;
@@ -40,7 +40,6 @@ export const AuthAPI = {
   },
 
   forgotPassword: async (email: string) => {
-    // This will trigger the Redis OTP for the 'EMAIL' type on the backend
     const response = await publicClient.post('/auth/forgot-password', { email });
     return response.data;
   },
@@ -57,21 +56,21 @@ export const AuthAPI = {
   },
   
   changePassword: async (currentPassword: string, newPassword: string) => {
-    // Notice we use apiClient here to automatically attach the Bearer token!
+    // We are using apiClient here to automatically attach the Bearer token!
     const response = await apiClient.post('/auth/change-password', { currentPassword, newPassword });
     return response.data;
   },
 
   checkIdentity: async (email: string) => {
     const response = await publicClient.post('/auth/check-identity', { email });
-    return response.data; // Returns { exists: boolean, firstName?, lastName? }
+    return response.data;
   },
 
   verifyInvite: async (token: string) => {
     const response = await publicClient.get(`/auth/invite/${token}`);
-    return response.data; // Returns { email }
+    return response.data;
   },
-  // Fetch public branding for dynamic login screens
+  
   getTenantBranding: async (tenantId: string) => {
     const response = await publicClient.get(`/auth/tenant/${tenantId}/branding`);
     return response.data;
@@ -79,11 +78,10 @@ export const AuthAPI = {
 
   requestLaunchCode: async () => {
     const response = await apiClient.post('/auth/launch-token');
-    return response.data; // Returns { success, redirectUrl }
+    return response.data;
   },
 
   logout: async (refreshToken: string) => {
-    // publicClient ensures this doesn't trigger 401 interceptors during the logout process
     const response = await publicClient.post('/auth/logout', { refreshToken });
     return response.data;
   },

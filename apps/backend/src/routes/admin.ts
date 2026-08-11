@@ -97,7 +97,6 @@ router.get('/permissions',
   (req, res, next) => AdminController.getPermissions(req as any, res, next)
 );
 
-// -- Module Reverse Access Routes --
 router.get('/modules/:moduleId/users', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => AdminController.getModuleUsers(req as any, res, next)
@@ -108,7 +107,6 @@ router.delete('/users/:userId/modules/:moduleId',
   (req, res, next) => AdminController.revokeModuleAccess(req as any, res, next)
 );
 
-// -- Module Bulk & Read/Write Access Routes --
 router.post('/modules/bulk-grant', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 
@@ -176,7 +174,7 @@ router.post('/settings/logo',
   (req, res, next) => AdminController.uploadWorkspaceLogo(req as any, res, next)
 );
 
-// -- API Key & Developer Tools --
+// -- API Key & Developer Routes --
 router.post('/api-keys', 
   (req, res, next) => requireAuth(req, res, next), 
   (req, res, next) => requireAdmin(req, res, next), 

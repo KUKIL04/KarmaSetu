@@ -8,7 +8,7 @@ import { redisClient } from './redis.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Use exact credentials from your docker-compose.yml
+// We use exact credentials from your docker-compose.yml
 export const pool = new Pool({
   user: 'admin',
   password: 'password123',
@@ -18,10 +18,10 @@ export const pool = new Pool({
 });
 
 // Deep Telemetry Configuration
-const SLOW_QUERY_THRESHOLD_MS = 5; // Threshold for flagging slow database queries (in milliseconds)
-const MAX_BUFFER_SIZE = 49; // latest 50 queries in memory (0-indexed)
+const SLOW_QUERY_THRESHOLD_MS = 5;
+const MAX_BUFFER_SIZE = 49;
 
-// Preserve the original query execution method
+// Preserves the original query execution method
 const originalQuery = pool.query.bind(pool);
 
 // --- ENTERPRISE QUERY PROFILER INTERCEPTOR ---
@@ -32,7 +32,7 @@ pool.query = async function <R extends QueryResultRow = any, I extends any[] = a
   const start = process.hrtime();
 
   try {
-    // Explicitly cast the execution to the Promise-based overload to fix TS compilation
+    // Explicitly casts the execution to the Promise-based overload to fix TS compilation
     const executeQuery = originalQuery as unknown as (...a: any[]) => Promise<QueryResult<R>>;
     const res = await executeQuery(...args);
 
@@ -46,7 +46,7 @@ pool.query = async function <R extends QueryResultRow = any, I extends any[] = a
       ]).catch(err => console.error('Redis metrics sync failed:', err));
 
       if (durationMs >= SLOW_QUERY_THRESHOLD_MS) {
-        // Safely extract text whether args[0] is a string or a QueryConfig object
+        // Safely extracts text whether args[0] is a string or a QueryConfig object
         const queryText = typeof args[0] === 'string' ? args[0] : (args[0] as unknown as { text?: string })?.text;
         const queryNormalized = queryText ? queryText.replace(/\s+/g, ' ').trim() : 'UNKNOWN QUERY';
 
@@ -77,7 +77,7 @@ pool.query = async function <R extends QueryResultRow = any, I extends any[] = a
     }
     throw error;
   }
-} as typeof pool.query; // Safely cast the completed function back to the exact pg signature
+} as typeof pool.query; // Safely casts the completed function back to the exact pg signature
 
 export const initializeDatabase = async () => {
   const client = await pool.connect();

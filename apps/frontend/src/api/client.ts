@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-// Create a centralized Axios instance for authenticated requests
+// A centralized Axios instance for authenticated requests
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1',
   headers: {
@@ -27,7 +27,7 @@ apiClient.interceptors.response.use(
     const originalRequest = error.config;
     const currentPath = window.location.pathname;
 
-    // 1. Silent Refresh Logic
+    // Silent Refresh Logic
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true; // Mark as retried to prevent infinite loops
 
@@ -52,7 +52,7 @@ apiClient.interceptors.response.use(
         return apiClient(originalRequest);
 
       } catch (refreshError) {
-        // 2. Complete Session Failure
+        // Complete Session Failure
         console.error('🔒 Refresh token invalid or expired. Forcing logout.');
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
@@ -66,7 +66,7 @@ apiClient.interceptors.response.use(
       }
     }
 
-    // 3. Fallback for non-refreshable 401s
+    // Fallback for non-refreshable 401s
     if (error.response?.status === 401) {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
@@ -81,7 +81,7 @@ apiClient.interceptors.response.use(
   }
 );
 
-// Create a clean instance for public routes (Login, Register, Invites, Logout)
+// A clean instance for public routes (Login, Register, Invites, Logout)
 export const publicClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3333/api/v1',
   headers: {

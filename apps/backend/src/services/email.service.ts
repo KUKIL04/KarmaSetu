@@ -6,15 +6,15 @@ export class EmailService {
 
   private static getTransporter() {
     if (!this.transporter) {
-      // Direct environmental switch: If in production/staging, hook up the actual SMTP cluster
+      // Direct environmental switch: In production/staging, we hook up the actual SMTP cluster
       if (process.env.NODE_ENV === 'production' || process.env.SMTP_HOST) {
         this.transporter = nodemailer.createTransport({
           host: process.env.SMTP_HOST || 'smtp.resend.com', // or smtp.sendgrid.net, email-smtp.us-east-1.amazonaws.com
           port: parseInt(process.env.SMTP_PORT || '587'),
           secure: process.env.SMTP_SECURE === 'true', // true for 465, false for 587
           auth: {
-            user: process.env.SMTP_USER, // Your verified provider access key
-            pass: process.env.SMTP_PASSWORD, // Your provider secret key
+            user: process.env.SMTP_USER, // Our verified provider access key
+            pass: process.env.SMTP_PASSWORD, // Our provider secret key
           },
         });
         console.log(`🚀 Production SMTP Mail Pool initialized via ${process.env.SMTP_HOST}`);
@@ -100,7 +100,6 @@ export class EmailService {
     try {
       const transporter = await this.getTransporter();
       
-      // Construct the standard login link
       const loginLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/login`;
       
       const info = await Telemetry.track('email', 'send_workspace_added', async () => {
