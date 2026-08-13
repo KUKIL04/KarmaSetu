@@ -58,11 +58,21 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
       // Admin Safe Harbor. Admins can always access the control plane to fix schemas.
       const isAdminSafeHarbor = decodedPayload.isAdmin && req.originalUrl.includes('/admin');
 
-    if (decodedPayload.isProfileIncomplete && decodedPayload.isProfileEnforced && !isWhitelistedRoute && !isAdminSafeHarbor) {
-      return res.status(403).json({ 
-        error: 'PROFILE_INCOMPLETE_ENFORCED', 
-        message: 'Your organization requires you to complete your profile before accessing this workspace.' 
-      });
+    if (decodedPayload.isProfileIncomplete && decodedPayload.tenantId !== 'SYSTEM' && !isWhitelistedRoute && !isAdminSafeHarbor) {
+      
+      const tenantContext = await pool.query(
+        'SELECT enforce_profile_completion FROM tenants WHERE id = $1',
+        [decodedPayload.tenantId]
+      );
+      
+      const isCurrentlyEnforced = tenantContext.rows[0]?.enforce_profile_completion;
+
+      if (isCurrentlyEnforced) {
+        return res.status(403).json({ 
+          error: 'PROFILE_INCOMPLETE_ENFORCED', 
+          message: 'Your organization requires you to complete your profile before accessing this workspace.' 
+        });
+      }
     }
 
     // --- THE ENTERPRISE KILL SWITCH CHECK ---

@@ -203,7 +203,7 @@ export class AuthController {
       const accessContext = await QueryService.getUserAccessContext(targetRecord.user_id, targetRecord.tenant_id);
 
       // --- THE PROGRESSIVE PROFILING EVALUATION ---
-      const profileData = await QueryService.getUserProfileData(targetRecord.id, targetRecord.tenant_id);
+      const profileData = await QueryService.getUserProfileData(targetRecord.user_id, targetRecord.tenant_id);
       const tenantContext = await QueryService.getTenantOnboardingContext(targetRecord.tenant_id);
       
       const isProfileIncomplete = AuthController.isProfileMissingRequiredFields(tenantContext?.onboarding_schema, profileData);
@@ -571,6 +571,7 @@ export class AuthController {
       // ONLY returns the safe, public cosmetic data
       return res.json({
         name: settings.name,
+        customDomain: settings.custom_domain,
         logoUrl: entitlement.isAllowed ? settings.logo_url : null,
         themeColor: entitlement.isAllowed ? settings.theme_color : '#e49b0f'
       });

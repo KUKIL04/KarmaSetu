@@ -81,6 +81,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (data) {
         const newSettings = {
           name: data.name || '',
+          customDomain: data.customDomain || null,
           logoUrl: data.logoUrl || '',
           themeColor: data.themeColor || '#e49b0f'
         };

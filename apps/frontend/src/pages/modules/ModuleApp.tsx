@@ -447,11 +447,17 @@ export default function ModuleApp() {
                     {tenantSettings?.name || 'Workspace'} Portal
                   </h2>
                   
-                  {!tenantSettings?.customDomain && (
-                    <div className="flex items-center justify-center sm:justify-start text-amber-600 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
-                      <AlertCircle className="w-4 h-4 mr-1.5" /> Using Sandbox Fallback
+                  {!tenantSettings?.customDomain ? (
+                    <div className="flex items-center justify-center sm:justify-start text-red-500 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
+                      <AlertCircle className="w-4 h-4 mr-1.5 shrink-0" /> 
+                      {user?.isAdmin ? 'Setup Custom Domain in Admin Hub to Launch' : 'Application Domain Not Configured'}
                     </div>
-                  )}
+                  ) : user?.isProfileEnforced && user?.isProfileIncomplete ? (
+                    <div className="flex items-center justify-center sm:justify-start text-amber-600 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
+                      <AlertCircle className="w-4 h-4 mr-1.5 shrink-0" /> 
+                      Profile Completion Required to Launch
+                    </div>
+                  ) : null}
 
                   <p className="text-slate-500 text-sm font-medium leading-relaxed mt-2 max-w-sm mx-auto sm:mx-0">
                     Access your secure internal dashboards, module configurations, and enterprise operations.
@@ -459,13 +465,24 @@ export default function ModuleApp() {
                 </div>
 
                 <div className="shrink-0 w-full sm:w-auto">
-                  <button 
-                    onClick={handleLaunchApp}
-                    className="shine-btn w-full sm:w-auto flex items-center justify-center py-4 px-8 text-white font-extrabold rounded-2xl text-sm tracking-widest uppercase shadow-lg shadow-gamboge-500/30 transition-all hover:scale-105"
-                  >
-                    <span>Launch App</span>
-                    <ExternalLink className="w-4 h-4 ml-3" />
-                  </button>
+                  {(() => {
+                    const canLaunch = !!tenantSettings?.customDomain && !(user?.isProfileEnforced && user?.isProfileIncomplete);
+                    
+                    return (
+                      <button 
+                        onClick={handleLaunchApp}
+                        disabled={!canLaunch}
+                        className={`w-full sm:w-auto flex items-center justify-center py-4 px-8 text-white font-extrabold rounded-2xl text-sm tracking-widest uppercase shadow-lg transition-all ${
+                          canLaunch 
+                            ? 'shine-btn shadow-gamboge-500/30 hover:scale-105' 
+                            : 'bg-slate-300 shadow-none cursor-not-allowed opacity-80'
+                        }`}
+                      >
+                        <span>Launch App</span>
+                        <ExternalLink className="w-4 h-4 ml-3" />
+                      </button>
+                    );
+                  })()}
                 </div>
 
               </div>
@@ -666,6 +683,17 @@ export default function ModuleApp() {
                         className="w-full sm:flex-1 flex items-center justify-center py-3.5 text-gamboge-700 bg-gamboge-50 border border-gamboge-200 hover:bg-gamboge-100 font-bold rounded-xl text-xs uppercase tracking-widest transition-colors shrink-0"
                       >
                         <ShieldCheck className="w-4 h-4 mr-1.5" /> Admin Hub
+                      </button>
+                    )}
+
+                    {/* The Switch Workspace Escape Hatch for Normal Users */}
+                    {!user?.isAdmin && hasMultipleWorkspaces && user?.isProfileEnforced && user?.isProfileIncomplete && (
+                      <button 
+                        type="button" 
+                        onClick={() => setIsSwitchModalOpen(true)} 
+                        className="w-full sm:flex-1 flex items-center justify-center py-3.5 text-slate-700 bg-lightgray border border-slate-200 hover:bg-slate-200 font-bold rounded-xl text-xs uppercase tracking-widest transition-colors shrink-0"
+                      >
+                        <ArrowRightLeft className="w-4 h-4 mr-1.5" /> Switch
                       </button>
                     )}
 
