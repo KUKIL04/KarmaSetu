@@ -17,6 +17,7 @@ export default function ModuleApp() {
   const [switchTempToken, setSwitchTempToken] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
   const [hasMultipleWorkspaces, setHasMultipleWorkspaces] = useState(false);
+  const [isLaunching, setIsLaunching] = useState(false);
 
   // --- Profile Menu & Password State ---
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -114,7 +115,7 @@ export default function ModuleApp() {
     setIsProfileMenuOpen(false);
     setIsProfileModalOpen(true);
     
-    // 🚀 GUARANTEE FRESH DATA ON MODAL OPEN
+    // GUARANTEE FRESH DATA ON MODAL OPEN
     try {
       const [schemaRes, profileRes] = await Promise.all([
         UserAPI.getOnboardingSchema(),
@@ -239,11 +240,13 @@ export default function ModuleApp() {
   };
 
   const handleLaunchApp = async () => {
+    setIsLaunching(true);
     try {
       const response = await AuthAPI.requestLaunchCode();
       if (response.redirectUrl) window.location.href = response.redirectUrl; 
     } catch (error) {
       console.error("Failed to generate secure launch token", error);
+      setIsLaunching(false);
     }
   };
 
@@ -471,15 +474,21 @@ export default function ModuleApp() {
                     return (
                       <button 
                         onClick={handleLaunchApp}
-                        disabled={!canLaunch}
+                        disabled={!canLaunch || isLaunching}
                         className={`w-full sm:w-auto flex items-center justify-center py-4 px-8 text-white font-extrabold rounded-2xl text-sm tracking-widest uppercase shadow-lg transition-all ${
-                          canLaunch 
+                          canLaunch && !isLaunching
                             ? 'shine-btn shadow-gamboge-500/30 hover:scale-105' 
-                            : 'bg-slate-300 shadow-none cursor-not-allowed opacity-80'
+                            : isLaunching
+                              ? 'bg-gamboge-500 shadow-gamboge-500/50 scale-105 cursor-wait'
+                              : 'bg-slate-300 shadow-none cursor-not-allowed opacity-80'
                         }`}
                       >
-                        <span>Launch App</span>
-                        <ExternalLink className="w-4 h-4 ml-3" />
+                        <span>{isLaunching ? 'Initiating Launch...' : 'Launch App'}</span>
+                        {isLaunching ? (
+                          <Rocket className="w-5 h-5 ml-3 animate-pulse drop-shadow-[0_0_8px_rgba(255,255,255,0.8)]" />
+                        ) : (
+                          <ExternalLink className="w-4 h-4 ml-3" />
+                        )}
                       </button>
                     );
                   })()}
