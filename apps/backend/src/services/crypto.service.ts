@@ -44,6 +44,7 @@ if (fs.existsSync(privateKeyPath) && fs.existsSync(publicKeyPath)) {
 export interface AccessTokenPayload {
   userId: string;
   tenantId: string;
+  tenantName?: string;
   isAdmin: boolean;
   // Extended Claims for the SDK / Headless Flow
   email?: string;
@@ -51,12 +52,17 @@ export interface AccessTokenPayload {
   lastName?: string;
   status?: string;
   roles?: string[];
-  modules?: Array<{ name: string; accessLevel: string }>;
+  entitlements?: Record<string, Record<string, string>>;
   isProfileIncomplete?: boolean;
   isProfileEnforced?: boolean;
 }
 
 export class CryptoService {
+
+  static generateClientId(): string {
+    return `m2m_${crypto.randomBytes(8).toString('hex')}`;
+  }
+  
   // --- PASSWORD HASHING (Argon2id) ---
   static async hashPassword(password: string): Promise<string> {
     return Telemetry.track('crypto', 'hash_password', async() => {

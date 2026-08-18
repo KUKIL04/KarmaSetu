@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { AuthAPI } from '../../api/auth.api';
 import { UserAPI } from '../../api/user.api';
-import { LogOut, User, ShieldCheck, RefreshCw, ArrowRightLeft, Building2, X, Ban, Rocket, ExternalLink, AlertCircle, KeyRound, ChevronDown, Loader2, CheckCircle2, Sparkles, UserCircle, Phone, Globe, ArrowRight } from 'lucide-react';
+import { LogOut, User, ShieldCheck, RefreshCw, ArrowRightLeft, Building2, X, Ban, Rocket, ExternalLink, AlertCircle, KeyRound, ChevronDown, Loader2, CheckCircle2, ShieldMinus, UserCircle, Phone, Globe, ArrowRight } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { InputField } from '../../components/ui/InputField';
 import { OtpActionInput } from '../../components/ui/OtpActionInput';
@@ -17,7 +17,8 @@ export default function ModuleApp() {
   const [switchTempToken, setSwitchTempToken] = useState<string | null>(null);
   const [isSwitching, setIsSwitching] = useState(false);
   const [hasMultipleWorkspaces, setHasMultipleWorkspaces] = useState(false);
-  const [isLaunching, setIsLaunching] = useState(false);
+  const [launchingApp, setLaunchingApp] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   // --- Profile Menu & Password State ---
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -57,7 +58,7 @@ export default function ModuleApp() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-// --- INITIAL DATA FETCH ---
+  // --- INITIAL DATA FETCH ---
   useEffect(() => {
     if (user?.status !== 'SUSPENDED') {
       AuthAPI.getAvailableWorkspaces().then(res => {
@@ -239,15 +240,38 @@ export default function ModuleApp() {
     }
   };
 
-  const handleLaunchApp = async () => {
-    setIsLaunching(true);
+  const handleLaunchApp = async (appName: string) => {
+    setLaunchingApp(appName);;
     try {
-      const response = await AuthAPI.requestLaunchCode();
+      const response = await AuthAPI.requestLaunchCode(appName);
       if (response.redirectUrl) window.location.href = response.redirectUrl; 
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to generate secure launch token", error);
-      setIsLaunching(false);
+      if (error.response?.status === 403) {
+        await handleSyncAccess();
+      } else {
+        setLaunchingApp(null);;
+      }
     }
+  };
+
+  // --- SELF-HEALING SESSION SYNC ---
+  const handleSyncAccess = async () => {
+    setIsSyncing(true);
+    try {
+      const currentRefresh = localStorage.getItem('refreshToken');
+      if (currentRefresh) {
+        const res = await AuthAPI.refreshToken(currentRefresh);
+        if (res.accessToken && res.user) {
+          login(res.accessToken, currentRefresh, res.user);
+          window.location.reload(); 
+          return;
+        }
+      }
+    } catch (err) {
+      console.error("Failed to sync access", err);
+    }
+    setIsSyncing(false);
   };
 
   const handleVerifyStep = async (e: React.FormEvent) => {
@@ -303,7 +327,7 @@ export default function ModuleApp() {
     >
       
       {/* Top Navigation Bar */}
-      <nav className="max-w-7xl mx-auto embossed-card p-4 mb-10 flex items-center justify-between bg-white/80 backdrop-blur-md">
+      <nav className="max-w-7xl mx-auto embossed-card p-4 mb-10 flex items-center justify-between bg-white/80 backdrop-blur-md relative z-50">
         <div className="flex items-center space-x-4 ml-2">
           <div className="w-10 h-10 embossed-badge rounded-full flex items-center justify-center bg-lightgray overflow-hidden">
             {tenantSettings?.logoUrl ? (
@@ -394,7 +418,7 @@ export default function ModuleApp() {
       </nav>
 
       {/* Main Content Dashboard */}
-      <main className="max-w-7xl mx-auto">
+      <main className="max-w-7xl mx-auto px-4">
         
         {/* GENTLE NUDGE BANNER */}
         {user?.isProfileIncomplete && (!user?.isProfileEnforced && user?.isAdmin) && user?.status !== 'SUSPENDED' && (
@@ -426,76 +450,145 @@ export default function ModuleApp() {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center mt-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            <div className="text-center mb-10">
-              <h1 className="text-4xl sm:text-5xl font-extrabold text-slate-800 tracking-tight mb-4">
-                Welcome Back, {user?.firstName}
-              </h1>
-              <p className="text-slate-500 text-base font-medium tracking-wide max-w-lg mx-auto">
-                Your identity is verified and your session is active. Launch your workspace environment to begin.
+          <div className="flex flex-col items-center justify-center mt-6 min-h-[50vh] animate-in fade-in slide-in-from-bottom-4 duration-500 w-full">
+            <div className="text-center mb-8 w-full">
+              <div className="flex items-center justify-center gap-4 mb-2">
+                <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-800 tracking-tight mb-2">
+                  Welcome Back, {user?.firstName}
+                </h1>
+                <button 
+                    onClick={handleSyncAccess}
+                    disabled={isSyncing}
+                    title="Sync Workspace Entitlements"
+                    className="p-2.5 bg-white border border-slate-200 hover:bg-slate-50 hover:border-gamboge-300 rounded-full transition-all focus:outline-none shadow-sm group disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-5 h-5 text-slate-400 group-hover:text-gamboge-500 ${isSyncing ? 'animate-spin text-gamboge-500' : ''}`} />
+                  </button>
+                </div>
+              <p className="text-slate-500 text-sm font-medium tracking-wide max-w-lg mx-auto">
+                Your identity is verified and your session is active.
               </p>
             </div>
 
-            <div className="w-full max-w-2xl embossed-card p-1 bg-white/60 backdrop-blur-md overflow-hidden relative group">
-              <div className="absolute inset-0 bg-gradient-to-br from-gamboge-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
-              
-              <div className="inner-depth rounded-[2rem] p-8 sm:p-12 relative bg-white flex flex-col sm:flex-row items-center justify-between gap-8 border border-slate-100/50">
-                
-                <div className="flex-1 text-center sm:text-left">
-                  <div className="w-16 h-16 rounded-2xl flex items-center justify-center mb-6 mx-auto sm:mx-0 bg-gamboge-50 border border-gamboge-100 text-gamboge-600 shadow-sm">
-                    <Rocket className="w-8 h-8" />
+            {/* DYNAMIC SUITE GRID BASED ON JWT ENTITLEMENTS */}
+            {(() => {
+              // Extract unique App Names from the user's entitlements
+              const unlockedApps = Object.keys(user?.entitlements || {});
+              const isLocked = user?.isProfileEnforced && user?.isProfileIncomplete;
+
+              if (unlockedApps.length === 0) {
+                return (
+                  <div className="w-full max-w-2xl embossed-card p-12 text-center bg-white/60 backdrop-blur-md">
+                    <ShieldMinus className="w-12 h-12 text-slate-300 mx-auto mb-4" />
+                    <h2 className="text-xl font-bold text-slate-700 mb-2">No Suites Unlocked</h2>
+                    <p className="text-sm text-slate-500">You do not currently have access to any enterprise software suites. Please contact your administrator.</p>
                   </div>
-                  
-                  <h2 className="text-2xl font-extrabold text-slate-800 mb-2 tracking-tight">
-                    {tenantSettings?.name || 'Workspace'} Portal
-                  </h2>
-                  
-                  {!tenantSettings?.customDomain ? (
-                    <div className="flex items-center justify-center sm:justify-start text-red-500 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
-                      <AlertCircle className="w-4 h-4 mr-1.5 shrink-0" /> 
-                      {user?.isAdmin ? 'Setup Custom Domain in Admin Hub to Launch' : 'Application Domain Not Configured'}
-                    </div>
-                  ) : user?.isProfileEnforced && user?.isProfileIncomplete ? (
-                    <div className="flex items-center justify-center sm:justify-start text-amber-600 text-xs font-bold uppercase tracking-widest mb-2 mt-3">
-                      <AlertCircle className="w-4 h-4 mr-1.5 shrink-0" /> 
-                      Profile Completion Required to Launch
-                    </div>
-                  ) : null}
+                );
+              }
 
-                  <p className="text-slate-500 text-sm font-medium leading-relaxed mt-2 max-w-sm mx-auto sm:mx-0">
-                    Access your secure internal dashboards, module configurations, and enterprise operations.
-                  </p>
-                </div>
-
-                <div className="shrink-0 w-full sm:w-auto">
-                  {(() => {
-                    const canLaunch = !!tenantSettings?.customDomain && !(user?.isProfileEnforced && user?.isProfileIncomplete);
+              return (
+                <div className="flex flex-wrap justify-center gap-6 sm:gap-8 w-full max-w-6xl mx-auto">
+                  {unlockedApps.map(appName => {
+                    const accessibleModules = Object.keys(user?.entitlements?.[appName] || {});
                     
                     return (
-                      <button 
-                        onClick={handleLaunchApp}
-                        disabled={!canLaunch || isLaunching}
-                        className={`w-full sm:w-auto flex items-center justify-center py-4 px-8 text-white font-extrabold rounded-2xl text-sm tracking-widest uppercase shadow-lg transition-all ${
-                          canLaunch && !isLaunching
-                            ? 'shine-btn shadow-gamboge-500/30 hover:scale-105' 
-                            : isLaunching
-                              ? 'bg-gamboge-500 shadow-gamboge-500/50 scale-105 cursor-wait'
-                              : 'bg-slate-300 shadow-none cursor-not-allowed opacity-80'
-                        }`}
+                      <div 
+                        key={appName} 
+                        className="relative bg-white rounded-3xl p-6 sm:p-8 flex flex-col justify-between group transition-all duration-500 hover:shadow-[0_20px_40px_-15px_rgba(0,0,0,0.1)] hover:-translate-y-1 w-full sm:w-[360px] border border-slate-200 overflow-hidden"
                       >
-                        <span>{isLaunching ? 'Initiating Launch...' : 'Launch App'}</span>
-                        {isLaunching ? (
-                          <Rocket className="w-5 h-5 ml-3 animate-pulse drop-shadow-[0_0_8px_rgba(255,255,255,0.8)]" />
-                        ) : (
-                          <ExternalLink className="w-4 h-4 ml-3" />
-                        )}
-                      </button>
-                    );
-                  })()}
-                </div>
+                        {/* Subtle top gradient glow on hover */}
+                        <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-gamboge-400 to-amber-500 transform origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-500 ease-out" />
+                        
+                        <div className="w-full flex flex-col items-start relative z-10">
+                          <div className="flex items-center gap-4 mb-6 w-full">
+                            {/* Animated Icon Box */}
+                            <div className="w-14 h-14 rounded-2xl flex items-center justify-center bg-slate-50 border border-slate-200 text-slate-400 group-hover:bg-gamboge-50 group-hover:text-gamboge-600 group-hover:border-gamboge-200 transition-colors duration-300 shrink-0 shadow-sm">
+                              <Rocket className="w-7 h-7 drop-shadow-sm transition-transform duration-500 group-hover:scale-110 group-hover:-translate-y-1" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <h2 className="text-xl font-black text-slate-600 group-hover:text-slate-900 tracking-tight uppercase">
+                                {appName}
+                              </h2>
+                              <p className="text-slate-400 text-[10px] font-extrabold uppercase tracking-widest mt-0.5">
+                                Enterprise Suite
+                              </p>
+                            </div>
+                          </div>
 
+                          {/* Refined Modules Pill Stack */}
+                          <div className="w-full bg-slate-50 rounded-2xl p-4 border border-slate-100 mb-8 group-hover:bg-slate-100 group-hover:border-slate-200/60 transition-colors duration-300">
+                            <div className="flex items-center justify-between mb-3">
+                              <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-widest">
+                                Unlocked Modules
+                              </span>
+                              <span className="text-[10px] font-bold bg-white text-slate-600 px-2 py-0.5 rounded-md border border-slate-200 shadow-sm">
+                                {accessibleModules.length}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {accessibleModules.slice(0, 4).map(modName => (
+                                <span key={modName} className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 bg-white text-slate-600 rounded border border-slate-200 shadow-[0_2px_4px_-2px_rgba(0,0,0,0.05)]">
+                                  {modName}
+                                </span>
+                              ))}
+                              {accessibleModules.length > 4 && (
+                                <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 bg-slate-100 text-slate-500 rounded border border-slate-200 border-dashed">
+                                  +{accessibleModules.length - 4} more
+                                </span>
+                              )}
+                              {accessibleModules.length === 0 && (
+                                <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-1 bg-slate-100 text-slate-400 rounded border border-slate-200 border-dashed w-full text-center">
+                                  Base Access Only
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Smart Launch Button */}
+                        {(() => {
+                          const isThisAppLaunching = launchingApp === appName;
+                          const isAnyAppLaunching = launchingApp !== null;
+                          const isButtonDisabled = isLocked || isAnyAppLaunching;
+
+                          return (
+                            <button 
+                              onClick={() => handleLaunchApp(appName)}
+                              disabled={isButtonDisabled}
+                              className={`relative w-full flex items-center justify-center py-4 px-6 text-white font-extrabold rounded-xl text-xs tracking-widest uppercase overflow-hidden transition-all duration-300 z-10 ${
+                                !isButtonDisabled
+                                  ? 'bg-slate-800 hover:bg-slate-900 shadow-md group-hover:shadow-xl group-hover:shadow-gamboge-500/20 group-hover:bg-gamboge-600' 
+                                  : isThisAppLaunching
+                                    ? 'bg-gamboge-600 shadow-xl shadow-gamboge-500/20 opacity-100' // Stays highlighted while loading
+                                    : 'bg-slate-200 text-slate-400 shadow-none cursor-not-allowed'
+                              }`}
+                            >
+                              {/* Glossy sliding shine effect (Only works when not disabled!) */}
+                              {!isButtonDisabled && (
+                                <div className="absolute top-0 left-0 w-[150%] h-full -skew-x-12 -translate-x-[150%] group-hover:translate-x-[150%] transition-transform duration-1000 ease-in-out bg-gradient-to-r from-transparent via-white/20 to-transparent z-20" />
+                              )}
+                              
+                              <span className="relative z-30 flex items-center">
+                                {isThisAppLaunching ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Initialize Launch'}
+                                {!isThisAppLaunching && <ArrowRight className="w-4 h-4 ml-2 transform group-hover:translate-x-1 transition-transform" />}
+                              </span>
+                            </button>
+                          );
+                        })()}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            {user?.isProfileEnforced && user?.isProfileIncomplete && tenantSettings?.customDomain && (
+              <div className="flex items-center justify-center text-amber-600 text-xs font-bold uppercase tracking-widest mt-8 bg-amber-50 px-4 py-2 rounded-xl border border-amber-100">
+                <AlertCircle className="w-4 h-4 mr-2 shrink-0" /> 
+                Profile Completion Required to unlock suites
               </div>
-            </div>
+            )}
+
           </div>
         )}
       </main>

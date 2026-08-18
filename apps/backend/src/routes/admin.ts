@@ -1,6 +1,5 @@
-import { Router } from 'express';
+import { Router, RequestHandler } from 'express';
 import { AdminController } from '../controllers/admin.controller.js';
-import { ApiKeyController } from '../controllers/apikey.controller.js';
 import { requireAuth, requireAdmin } from '../middlewares/auth.js';
 import { uploadLogo } from '../middlewares/upload.js';
 import { requireQuota } from '../middlewares/quota.js';
@@ -8,245 +7,60 @@ import { requireFeature } from '../middlewares/entitlement.js';
 
 const router: Router = Router();
 
-router.post('/invite', requireAuth, requireAdmin, requireQuota('MAU'), AdminController.inviteUser);
+// ==========================================
+// THE GATEKEEPERS
+// Every route below this line requires a valid JWT AND costs an API call
+// ==========================================
+router.use(requireAuth as RequestHandler);
+router.use(requireQuota('API_CALLS') as RequestHandler);
 
-router.get('/invitations', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.getPendingInvitations(req as any, res, next)
-);
+// -- Invitations & Access --
+router.post('/invite', requireAdmin as RequestHandler, requireQuota('MAU') as RequestHandler, AdminController.inviteUser as RequestHandler);
+router.get('/invitations', requireAdmin as RequestHandler, AdminController.getPendingInvitations as RequestHandler);
+router.delete('/invitations/:inviteId', requireAdmin as RequestHandler, AdminController.revokeInvitation as RequestHandler);
+router.post('/grant-access', requireAdmin as RequestHandler, AdminController.grantUserAccess as RequestHandler);
 
-router.delete('/invitations/:inviteId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.revokeInvitation(req as any, res, next)
-);
-
-router.post('/modules', requireAuth, requireAdmin, requireQuota('MAU'), AdminController.registerModule);
-
-router.post('/grant-access', requireAuth, requireAdmin, AdminController.grantUserAccess);
-
-router.get('/modules', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.getModules(req as any, res, next)
-);
-
-router.get('/users', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.getUsers(req as any, res, next)
-);
-
-router.get('/audits', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getAuditLogs(req as any, res, next)
-);
-
-router.put('/users/:id/status', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.updateUserStatus(req as any, res, next)
-);
+// -- Core Directory --
+router.get('/apps', requireAdmin as RequestHandler, AdminController.getAllocatedApps as RequestHandler);
+router.get('/users', requireAdmin as RequestHandler, AdminController.getUsers as RequestHandler);
+router.get('/audits', AdminController.getAuditLogs as RequestHandler);
+router.put('/users/:id/status', requireAdmin as RequestHandler, AdminController.updateUserStatus as RequestHandler);
 
 // -- RBAC Routes --
-router.get('/roles', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getRoles(req as any, res, next)
-);
+router.get('/roles', AdminController.getRoles as RequestHandler);
+router.post('/roles', requireAdmin as RequestHandler, requireFeature('advancedRbac') as RequestHandler, AdminController.createCustomRole as RequestHandler);
+router.put('/roles/:roleId', requireAdmin as RequestHandler, requireFeature('advancedRbac') as RequestHandler, AdminController.updateCustomRole as RequestHandler);
+router.delete('/roles/:roleId', requireAdmin as RequestHandler, requireFeature('advancedRbac') as RequestHandler, AdminController.deleteCustomRole as RequestHandler);
+router.get('/roles/:roleId/users', AdminController.getRoleUsers as RequestHandler);
+router.post('/roles/bulk-grant', requireAdmin as RequestHandler, requireFeature('advancedRbac') as RequestHandler, AdminController.grantBulkRoleAccess as RequestHandler);
+router.delete('/users/:userId/roles/:roleId', requireAdmin as RequestHandler, requireFeature('advancedRbac') as RequestHandler, AdminController.revokeRoleAccess as RequestHandler);
 
-router.post('/roles', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
-  (req, res, next) => AdminController.createRole(req as any, res, next)
-);
-
-router.get('/roles/:roleId/users', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getRoleUsers(req as any, res, next)
-);
-
-router.post('/roles/bulk-grant', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
-  (req, res, next) => AdminController.grantBulkRoleAccess(req as any, res, next)
-);
-
-router.delete('/users/:userId/roles/:roleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
-  (req, res, next) => AdminController.revokeRoleAccess(req as any, res, next)
-);
-
-router.put('/roles/:roleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
-  (req, res, next) => AdminController.updateRole(req as any, res, next)
-);
-
-router.delete('/roles/:roleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireFeature('advancedRbac')(req as any, res, next),
-  (req, res, next) => AdminController.deleteRole(req as any, res, next)
-);
-
-router.get('/permissions', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getPermissions(req as any, res, next)
-);
-
-router.get('/modules/:moduleId/users', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getModuleUsers(req as any, res, next)
-);
-
-router.delete('/users/:userId/modules/:moduleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.revokeModuleAccess(req as any, res, next)
-);
-
-router.post('/modules/bulk-grant', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.grantBulkModuleAccess(req as any, res, next)
-);
-
-router.put('/modules/:moduleId/users/:userId/access', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.updateModuleAccessLevel(req as any, res, next)
-);
-
-router.put('/modules/:moduleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.updateModule(req as any, res, next)
-);
-
-router.delete('/modules/:moduleId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.deleteModule(req as any, res, next)
-);
+// -- Module Access Map Routes --
+router.get('/modules/:moduleId/users', AdminController.getModuleUsers as RequestHandler);
+router.delete('/users/:userId/modules/:moduleId', AdminController.revokeModuleAccess as RequestHandler);
+router.post('/modules/bulk-grant', requireAdmin as RequestHandler, AdminController.grantBulkModuleAccess as RequestHandler);
+router.put('/modules/:moduleId/users/:userId/access', requireAdmin as RequestHandler, AdminController.updateModuleAccessLevel as RequestHandler);
 
 // -- Security & Session Routes --
-router.get('/sessions', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getActiveSessions(req as any, res, next)
-);
-
-router.delete('/sessions/:tokenId', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.revokeSession(req as any, res, next)
-);
+router.get('/sessions', AdminController.getActiveSessions as RequestHandler);
+router.delete('/sessions/:tokenId', AdminController.revokeSession as RequestHandler);
 
 // -- Credential Control Routes --
-router.post('/users/:userId/reset-password', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.triggerPasswordReset(req as any, res, next)
-);
-
-router.post('/users/:userId/clear-lockout', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.clearSecurityLockout(req as any, res, next)
-);
+router.post('/users/:userId/reset-password', AdminController.triggerPasswordReset as RequestHandler);
+router.post('/users/:userId/clear-lockout', AdminController.clearSecurityLockout as RequestHandler);
 
 // -- Workspace Settings Routes --
-router.get('/settings', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.getTenantSettings(req as any, res, next)
-);
+router.get('/settings', AdminController.getTenantSettings as RequestHandler);
+router.put('/settings', AdminController.updateTenantSettings as RequestHandler);
+router.get('/settings/onboarding', requireAdmin as RequestHandler, AdminController.getOnboardingSchema as RequestHandler);
+router.put('/settings/onboarding', requireAdmin as RequestHandler, AdminController.updateOnboardingSchema as RequestHandler);
 
-router.put('/settings', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => AdminController.updateTenantSettings(req as any, res, next)
-);
-
-router.get('/settings/onboarding', requireAuth, requireAdmin, AdminController.getOnboardingSchema);
-router.put('/settings/onboarding', requireAuth, requireAdmin, AdminController.updateOnboardingSchema);
-
-router.post('/settings/logo', 
-  (req, res, next) => requireAuth(req, res, next),
-  (req, res, next) => requireFeature('customTheme')(req as any, res, next),
-  uploadLogo.single('logo'), // 'logo' must match the FormData field name from React
-  (req, res, next) => AdminController.uploadWorkspaceLogo(req as any, res, next)
-);
-
-// -- API Key & Developer Routes --
-router.post('/api-keys', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => ApiKeyController.createKey(req as any, res, next)
-);
-
-router.get('/api-keys', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => ApiKeyController.listKeys(req as any, res, next)
-);
-
-router.delete('/api-keys/:id', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => ApiKeyController.revokeKey(req as any, res, next)
-);
+// Note: Multer middleware does not need casting
+router.post('/settings/logo', requireFeature('customTheme') as RequestHandler, uploadLogo.single('logo'), AdminController.uploadWorkspaceLogo as RequestHandler);
 
 // -- Billing & Subscriptions --
-router.get('/billing/status', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.getBillingStatus(req as any, res, next)
-);
-
-router.get('/billing/plans', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.getAvailablePlans(req as any, res, next)
-);
-
-router.post('/billing/upgrade', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => AdminController.upgradePlan(req as any, res, next)
-);
-
-// -- Webhook Integrations --
-router.post('/webhooks', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
-  (req, res, next) => AdminController.registerWebhook(req as any, res, next)
-);
-
-router.get('/webhooks', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
-  (req, res, next) => AdminController.getWebhooks(req as any, res, next)
-);
-
-router.delete('/webhooks/:id', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
-  (req, res, next) => AdminController.deleteWebhook(req as any, res, next)
-);
-
-router.get('/directory/sync-pending', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
-  (req, res, next) => AdminController.getPendingSyncCount(req as any, res, next)
-);
-
-// -- Global SGC Sync Integration --
-router.post('/directory/sync-pending', 
-  (req, res, next) => requireAuth(req, res, next), 
-  (req, res, next) => requireAdmin(req, res, next), 
-  (req, res, next) => requireFeature('webhooksIntegration')(req as any, res, next),
-  (req, res, next) => AdminController.syncAllPendingData(req as any, res, next)
-);
+router.get('/billing/status', requireAdmin as RequestHandler, AdminController.getBillingStatus as RequestHandler);
+router.get('/billing/plans', requireAdmin as RequestHandler, AdminController.getAvailablePlans as RequestHandler);
+router.post('/billing/upgrade', requireAdmin as RequestHandler, AdminController.upgradePlan as RequestHandler);
 
 export default router;

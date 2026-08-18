@@ -11,7 +11,7 @@ import AuthLayout from '../../components/layout/AuthLayout';
 export default function TenantOnboarding() {
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
-    companyName: '', customDomain: '', logoUrl: '', themeColor: '#C7923E',
+    companyName: '', logoUrl: '', themeColor: '#C7923E',
     legalName: '', taxId: '', registrationNumber: '', industry: 'Education', orgSize: '1-50',
     addressStreet: '', addressCity: '', addressState: '', addressPincode: '',
     adminFirstName: '', adminMiddleName: '', adminLastName: '', adminEmail: '', adminMobile: '',
@@ -311,7 +311,6 @@ export default function TenantOnboarding() {
                   {/* Single Column Layout */}
                   <div className="space-y-6 mb-8">
                     <InputField label="Brand / Display Name" name="companyName" value={formData.companyName} onChange={handleChange} required icon={<Building2 />} />
-                    <InputField label="Custom Domain (Optional)" name="customDomain" placeholder="e.g. app.yourcompany.com" value={formData.customDomain} onChange={handleChange} icon={<Globe />} />
                   </div>
                   
                   {/* Single Column for Logo & Palette */}

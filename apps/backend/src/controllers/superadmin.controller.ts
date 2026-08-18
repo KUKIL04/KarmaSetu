@@ -2,31 +2,323 @@ import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
 import { QueryService } from '../services/query.service.js';
 import { EmailService } from '../services/email.service.js';
-import { pool } from '../db/index.js';
+import { EventDispatcherService } from '../services/event-dispatcher.service.js';
+import { CryptoService } from '../services/crypto.service.js';
 import { redisClient } from '../db/redis.js';
 
 export class SuperAdminController {
+
+  // ==========================================
+  // 1. GLOBAL MODULE REGISTRY (SOFTWARE SUITES)
+  // ==========================================
+
+  // REPLACES: registerGlobalModule
+  static async registerApp(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { name, description, productionUrl } = req.body;
+      if (!name || !productionUrl) return res.status(400).json({ error: 'App Name and Production URL are required.' });
+
+      const clientId = CryptoService.generateClientId();
+      const { rawKey: clientSecret, keyHash: clientSecretHash } = CryptoService.generateApiKey();
+
+      const app = await QueryService.createApp(name, description, productionUrl, clientId, clientSecretHash);
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'GLOBAL_APP_REGISTERED', req.ip || '127.0.0.1');
+
+      return res.status(201).json({ 
+        success: true, 
+        message: 'Enterprise Suite Registered.',
+        app,
+        clientSecret // Shown ONLY once!
+      });
+    } catch (err) { next(err); }
+  }
+
+  // REPLACES: listGlobalModules
+  static async listApps(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const apps = await QueryService.getAllApps();
+      return res.json(apps);
+    } catch (err) { next(err); }
+  }
+
+  // ==========================================
+  // 2. APP MODULES (The Sub-Features like Payroll, Inventory)
+  // ==========================================
+  
+  // Defining granular features inside a software suite
+  static async createAppModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const appId = req.params.appId as string;
+      const { name, description } = req.body;
+      
+      if (!name) return res.status(400).json({ error: 'Module name is required.' });
+
+      const module = await QueryService.createAppModule(appId, name, description);
+      
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'APP_MODULE_CREATED', req.ip || '127.0.0.1');
+      return res.status(201).json(module);
+    } catch (err) { next(err); }
+  }
+
+  // NEW ADDITION: Fetching features for a specific app
+  static async listAppModules(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const appId = req.params.appId as string;
+      const modules = await QueryService.getModulesByApp(appId);
+      return res.json(modules);
+    } catch (err) { next(err); }
+  }
+
+  // ==========================================
+  // 3. THE LICENSING MATRIX (Tenant Allocations)
+  // ==========================================
+
+  // REPLACES: allocateModuleToTenant
+  static async allocateAppToTenant(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { tenantId, appId } = req.body;
+      const superAdminId = req.user?.userId!;
+
+      if (!tenantId || !appId) return res.status(400).json({ error: 'Tenant ID and App ID required.' });
+
+      await QueryService.allocateAppToTenant(tenantId, appId, superAdminId);
+
+      await QueryService.logSuperAdminEvent(superAdminId, 'TENANT_ALLOCATION_GRANTED', req.ip || '127.0.0.1');
+
+      return res.json({ success: true, message: 'Software suite successfully licensed to Tenant.' });
+    } catch (err) { next(err); }
+  }
+
+  // REPLACES: revokeModuleFromTenant
+  static async revokeAppFromTenant(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.params.tenantId as string;
+      const appId = req.params.appId as string;
+
+      // We must fire this while the database allocation still exists, 
+      // otherwise the Dispatcher's security JOIN will drop the event.
+      await EventDispatcherService.dispatch(tenantId, 'tenant.app.revoked', {
+        appId,
+        reason: 'superadmin_license_revocation'
+      }, 1);
+
+      // Delete the Tenant Roles, Overrides, and Allocations from the database
+      await QueryService.revokeAppFromTenant(tenantId, appId);
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'TENANT_ALLOCATION_REVOKED', req.ip || '127.0.0.1');
+
+      return res.json({ success: true, message: 'Software suite license revoked. End-user access purged.' });
+    } catch (err) { next(err); }
+  }
+
+
+  // ==========================================
+  // 4. GLOBAL EVENT WEBHOOKS (Tied to Apps)
+  // ==========================================
+
+  // REPLACES: registerModuleWebhook
+  static async registerAppWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { appId, url, events } = req.body;
+      if (!appId || !url) return res.status(400).json({ error: 'App ID and URL are required.' });
+
+      const signingSecret = CryptoService.generateWebhookSecret();
+      
+      // Changed from createModuleWebhook to createAppWebhook
+      const endpoint = await QueryService.createAppWebhook(appId, url, signingSecret, events);
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'APP_WEBHOOK_REGISTERED', req.ip || '127.0.0.1');
+
+      return res.status(201).json({
+        success: true,
+        endpointId: endpoint.id,
+        signingSecret: endpoint.signing_secret,
+        message: 'System webhook attached to Software Suite.'
+      });
+    } catch (err) { next(err); }
+  }
+
+  static async getAppWebhooks(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const appId = req.params.appId as string;
+      const webhooks = await QueryService.getWebhooksByApp(appId);
+      return res.json(webhooks);
+    } catch (err) { next(err); }
+  }
+
+  static async deleteAppWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const webhookId = req.params.webhookId as string;
+      await QueryService.deleteWebhookEndpoint(webhookId);
+      return res.json({ success: true, message: 'Webhook deleted' });
+    } catch (err) { next(err); }
+  }
+
+
+  // ==========================================
+  // 5. GLOBAL SGC SYNC & DEAD-LETTER ENGINE
+  // ==========================================
+
+  static async getGlobalSyncStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      // Queries the entire infrastructure for failures
+      const isSystemFailing = await QueryService.getGlobalWebhookFailures();
+      const unsyncedUsers = await QueryService.getGlobalUnsyncedUsers();
+      const failedDeliveries = await QueryService.getGlobalFailedWebhookDeliveries();
+
+      return res.json({
+        success: true,
+        count: unsyncedUsers.length + failedDeliveries.length,
+        details: {
+          identities: unsyncedUsers.length,
+          deadLetters: failedDeliveries.length
+        },
+        infrastructureWarning: isSystemFailing,
+        failedDeliveries,
+        unsyncedUsers
+      });
+    } catch (err) { next(err); }
+  }
+  
+  static async triggerGlobalSGC(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      // GLOBAL DDOS LOCK
+      const lockKey = `lock:global_sgc_sync`;
+      const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 60, NX: true });
+
+      if (!acquiredLock) {
+        return res.status(429).json({ error: 'A Global SGC Sync is already in progress. Please wait.' });
+      }
+
+      let dispatchedCount = 0;
+
+      const memberships = await QueryService.getAllActiveWorkspaceMemberships();
+      
+      for (const row of memberships) {
+        // We must pass BOTH userId and tenantId to get their specific enterprise context
+        const accessContext = await QueryService.getUserAccessContext(row.user_id, row.tenant_id);
+        
+        const syncPayload = {
+          user_id: row.user_id,
+          id: row.user_id,
+          email: row.email,
+          first_name: row.first_name,
+          lastName: row.last_name,
+          status: row.workspace_status,
+          roles: accessContext.roles || [],
+          entitlements: accessContext.entitlements || {},
+          isAdmin: row.is_tenant_admin,
+          is_tenant_admin: row.is_tenant_admin
+        };
+
+        // Broadcast to any Client App licensed to this tenant
+        await EventDispatcherService.dispatch(row.tenant_id, 'identity.sync.forced', syncPayload, 2);
+        dispatchedCount++;
+      }
+
+      // VAPORIZE THE GRAVEYARD
+      // Because we just dispatched the absolute latest state for everyone,
+      // all previous failed identity webhooks are now useless. We wipe them out safely!
+      const purgedCount = await QueryService.flushDeadLetterQueue();
+
+      // CLEANUP & LOGGING
+      if (dispatchedCount === 0) {
+        await redisClient.del(lockKey); 
+        return res.json({ success: true, count: 0, details: 'Infrastructure is fully synchronized.' });
+      }
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'GLOBAL_SGC_TRIGGERED', req.ip || '127.0.0.1');
+
+      return res.json({ 
+        success: true, 
+        count: dispatchedCount,
+        message: `Mass broadcast initiated. ${dispatchedCount} payloads pushed to global event stream and ${purgedCount} obsolete dead-letters automatically purged.` 
+      });
+    } catch (err) {
+      await redisClient.del(`lock:global_sgc_sync`);
+      next(err);
+    }
+  }
+
+  // ==========================================
+  // SYSTEM ROLE TEMPLATES
+  // ==========================================
+  static async createSystemRoleTemplate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { name, description, bundles } = req.body; 
+      if (!name) return res.status(400).json({ error: 'Template name is required' });
+
+      // Create a global template (tenantId = null, is_system_template = TRUE)
+      const newRole = await QueryService.createRole(null, name, description || '', true);
+
+      if (Array.isArray(bundles)) {
+        for (const bundle of bundles) {
+          if (bundle.moduleId && bundle.accessLevel) {
+            await QueryService.bundleRoleModule(newRole.id, bundle.moduleId, bundle.accessLevel);
+          }
+        }
+      }
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'SYSTEM_ROLE_TEMPLATE_CREATED', req.ip || '127.0.0.1', { roleName: name });
+      return res.status(201).json({ success: true, role: newRole, message: 'System Role Template published.' });
+    } catch (err) { next(err); }
+  }
+
+  static async getSystemRoleTemplates(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const templates = await QueryService.getSystemRoleTemplates();
+      return res.json(templates);
+    } catch (err) { next(err); }
+  }
+
+  static async updateSystemRoleTemplate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const { name, description, bundles } = req.body;
+      const roleId = req.params.roleId as string;
+
+      if (!name) return res.status(400).json({ error: 'Template name is required' });
+
+      const updatedRole = await QueryService.updateSystemRoleTemplate(roleId, name, description || '');
+      if (!updatedRole) return res.status(404).json({ error: 'Template not found.' });
+
+      // Clear old bundles safely
+      await QueryService.clearRoleBundles(roleId);
+
+      // Re-map the new ones
+      if (Array.isArray(bundles)) {
+        for (const bundle of bundles) {
+          if (bundle.moduleId && bundle.accessLevel) {
+            await QueryService.bundleRoleModule(roleId, bundle.moduleId, bundle.accessLevel);
+          }
+        }
+      }
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'SYSTEM_ROLE_TEMPLATE_UPDATED', req.ip || '127.0.0.1', { roleId, roleName: name });
+      return res.json({ success: true, role: updatedRole, message: 'Template updated successfully.' });
+    } catch (err) { next(err); }
+  }
+
+  static async deleteSystemRoleTemplate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const roleId = req.params.roleId as string;
+      
+      const deleted = await QueryService.deleteSystemRoleTemplate(roleId);
+      if (!deleted) return res.status(404).json({ error: 'Template not found.' });
+
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'SYSTEM_ROLE_TEMPLATE_DELETED', req.ip || '127.0.0.1', { roleId });
+      return res.json({ success: true, message: 'Template permanently deleted.' });
+    } catch (err) { next(err); }
+  }
   
   // Get Platform Metrics (MAU, Active Tenants, Total API Calls)
   static async getPlatformStats(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const stats = await pool.query(`
-        SELECT 
-          (SELECT COUNT(*) FROM tenants WHERE status = 'ACTIVE') as active_tenants,
-          (SELECT COUNT(*) FROM users) as total_global_users,
-          (SELECT COALESCE(SUM(lifetime_api_calls), 0) FROM tenant_subscriptions) as total_api_requests
-      `);
+      const stats = await QueryService.getPlatformStats();
 
-
-      // Fetches live telemetry from Redis
       const [
-        globalCalls, 
-        globalErrors,
-        cryptoLatency,
-        emailErrors,
-        dbQueryCount,
-        dbLastLatency,
-        dbSlowQueryCount
+        globalCalls, globalErrors, cryptoLatency, emailErrors,
+        dbQueryCount, dbLastLatency, dbSlowQueryCount
       ] = await Promise.all([
         redisClient.get('telemetry:global:api_calls'),
         redisClient.get('telemetry:global:errors'),
@@ -38,7 +330,7 @@ export class SuperAdminController {
       ]);
       
       return res.json({
-        ...stats.rows[0],
+        ...stats,
         telemetry: {
           live_api_calls: parseInt(globalCalls || '0', 10),
           live_errors: parseInt(globalErrors || '0', 10),
@@ -49,60 +341,27 @@ export class SuperAdminController {
           db_slow_query_count: parseInt(dbSlowQueryCount || '0', 10)          
         }
       });
-    } catch (err) {
-      next(err);
-    }
+    } catch (err) { next(err); }
   }
 
-  // Lists All Tenants with Billing/Subscription Info
   static async listTenants(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const query = `
-        SELECT t.id, t.company_name, t.custom_domain, t.status, t.created_at,
-               COALESCE(pd.name, 'Free Workspace') as plan_tier, -- Fetches the actual plan name!
-               (SELECT COUNT(*) FROM workspace_memberships wm WHERE wm.tenant_id = t.id AND wm.status = 'ACTIVE')::int as mau_count,
-               COALESCE(ts.api_request_count, 0) as current_cycle_api_calls,
-               COALESCE(ts.lifetime_api_calls, 0) as lifetime_api_calls
-        FROM tenants t
-        LEFT JOIN tenant_subscriptions ts ON t.id = ts.tenant_id
-        LEFT JOIN plan_definitions pd ON ts.plan_code = pd.code -- Joins the new Entitlement engine
-        ORDER BY t.created_at DESC;
-      `;
-      const tenants = await pool.query(query);
-      return res.json(tenants.rows);
-    } catch (err) {
-      next(err);
-    }
+      const tenants = await QueryService.listTenantsDetailed();
+      return res.json(tenants);
+    } catch (err) { next(err); }
   }
 
-  // Fetches a single workspace with live metrics
   static async getTenant(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const { tenantId } = req.params;
-      const query = `
-        SELECT t.id, t.company_name, t.custom_domain, t.status, t.created_at,
-               COALESCE(pd.name, 'Free Workspace') as plan_tier,
-               (SELECT COUNT(*) FROM workspace_memberships wm WHERE wm.tenant_id = t.id AND wm.status = 'ACTIVE')::int as mau_count,
-               COALESCE(ts.api_request_count, 0) as current_cycle_api_calls,
-               COALESCE(ts.lifetime_api_calls, 0) as lifetime_api_calls
-        FROM tenants t
-        LEFT JOIN tenant_subscriptions ts ON t.id = ts.tenant_id
-        LEFT JOIN plan_definitions pd ON ts.plan_code = pd.code
-        WHERE t.id = $1;
-      `;
-      const result = await pool.query(query, [tenantId]);
+      const tenantId = req.params.tenantId as string;
+      const tenant = await QueryService.getTenantByIdDetailed(tenantId);
       
-      if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Workspace not found.' });
-      }
+      if (!tenant) return res.status(404).json({ error: 'Workspace not found.' });
       
-      return res.json(result.rows[0]);
-    } catch (err) {
-      next(err);
-    }
+      return res.json(tenant);
+    } catch (err) { next(err); }
   }
 
-  // The Tenant Kill Switch
   static async updateTenantStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.params.tenantId as string;
@@ -112,42 +371,23 @@ export class SuperAdminController {
         return res.status(400).json({ error: 'Invalid status provided.' });
       }
 
-      // Updatea Persistent DB State
-      const query = `
-        UPDATE tenants 
-        SET status = $1, updated_at = CURRENT_TIMESTAMP 
-        WHERE id = $2 
-        RETURNING id, company_name, status;
-      `;
-      const result = await pool.query(query, [status, tenantId]);
+      const tenant = await QueryService.updateTenantStatusOnly(tenantId, status);
+      if (!tenant) return res.status(404).json({ error: 'Tenant not found.' });
 
-      if (result.rows.length === 0) {
-        return res.status(404).json({ error: 'Tenant not found.' });
-      }
-
-      // THE LETHAL INJECTION: Updates Redis to block/allow traffic instantly
       const redisKey = `tenant:frozen:${tenantId}`;
       if (status === 'FROZEN') {
         await redisClient.set(redisKey, 'true');
-
-        // NUKES ALL REFRESH TOKENS FOR THIS TENANT
-        await pool.query('UPDATE refresh_tokens SET is_revoked = TRUE WHERE tenant_id = $1', [tenantId]);
+        await QueryService.revokeAllTenantTokens(tenantId);
       } else {
-        // Removes the block
         await redisClient.del(redisKey);
       }
 
-      // Logs to Immutable Ledger
-      await pool.query(`
-        INSERT INTO superadmin_audit_logs (actor_id, target_tenant_id, action, ip_address)
-        VALUES ($1, $2, $3, $4)
-      `, [req.user?.userId, tenantId, `TENANT_${status}`, req.ip]);
+      await QueryService.logSuperAdminEvent(req.user?.userId!, `TENANT_${status}`, req.ip || '127.0.0.1', { target_tenant_id: tenantId });
 
-      // Triggers Notifications to all Workspace Admins
       try {
         const admins = await QueryService.getTenantAdmins(tenantId);
         for (const admin of admins) {
-          await EmailService.sendTenantStatusNotification(admin.email, result.rows[0].company_name, status);
+          await EmailService.sendTenantStatusNotification(admin.email, tenant.company_name, status);
         }
       } catch (emailErr) {
         console.error('Non-fatal: Failed to notify admins of workspace freeze', emailErr);
@@ -155,53 +395,35 @@ export class SuperAdminController {
 
       return res.json({ 
         success: true, 
-        message: `Tenant ${result.rows[0].company_name} is now ${status}.`,
-        tenant: result.rows[0]
+        message: `Tenant ${tenant.company_name} is now ${status}.`,
+        tenant
       });
-    } catch (err) {
-      next(err);
-    }
+    } catch (err) { next(err); }
   }
 
-  // Lists All Global Users
   static async listGlobalUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // Fetches all users and count how many workspaces they belong to
-      const query = `
-        SELECT u.id, u.email, u.first_name, u.last_name, u.created_at,
-               COUNT(wm.tenant_id) as workspace_count
-        FROM users u
-        LEFT JOIN workspace_memberships wm ON u.id = wm.user_id
-        WHERE u.is_superadmin = FALSE
-        GROUP BY u.id
-        ORDER BY u.created_at DESC;
-      `;
-      const result = await pool.query(query);
+      const users = await QueryService.listGlobalUsers();
 
-      // Enterprise Optimization: Fetches all blacklist statuses from Redis in a single pipeline
-      const userIds = result.rows.map(u => `bl:user:${u.id}`);
+      const userIds = users.map(u => `bl:user:${u.id}`);
       let blacklistStatuses: (string | null)[] = [];
       
       if (userIds.length > 0) {
         blacklistStatuses = await redisClient.mGet(userIds);
       }
       
-      // Maps the Redis data back to the PostgreSQL data
-      const enrichedUsers = result.rows.map((user, index) => ({
+      const enrichedUsers = users.map((user, index) => ({
         ...user,
         is_blacklisted: !!blacklistStatuses[index]
       }));
 
       return res.json(enrichedUsers);
-    } catch (err) {
-      next(err);
-    }
+    } catch (err) { next(err); }
   }
 
-  // Global Blacklist Toggle
   static async blacklistUser(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const { userId } = req.params;
+      const userId = req.params.userId as string;
       const { isBlacklisted } = req.body; 
 
       if (typeof isBlacklisted !== 'boolean') {
@@ -209,29 +431,50 @@ export class SuperAdminController {
       }
 
       const redisKey = `bl:user:${userId}`;
+      const workspaces = await QueryService.getTenantsByUserId(userId);
 
       if (isBlacklisted) {
-        // Writes the permanent blockade to Redis
         await redisClient.set(redisKey, 'blacklisted_by_superadmin');
-        
-        // Terminates all persistent sessions in the database
-        await pool.query('UPDATE refresh_tokens SET is_revoked = TRUE WHERE user_id = $1', [userId]);
+        await QueryService.revokeAllUserTokensGlobally(userId);
+
+        // ==========================================
+        // THE GLOBAL KILL-SWITCH BROADCAST
+        // ==========================================
+        for (const workspace of workspaces) {
+          // 1. Kill the active session in RAM instantly
+          await EventDispatcherService.dispatch(workspace.tenant_id, 'user.session.revoked', {
+            userId,
+            reason: 'global_security_blacklist'
+          }, 1); 
+
+          // 2. Update the Client Software's UI Directory to show them as SUSPENDED
+          await EventDispatcherService.dispatch(workspace.tenant_id, 'user.status.updated', {
+            userId,
+            status: 'SUSPENDED'
+          }, 1);
+        }
       } else {
-        // Lifts the blockade
         await redisClient.del(redisKey);
+        
+        // RESTORE IN DIRECTORY UI
+        for (const workspace of workspaces) {
+          await EventDispatcherService.dispatch(workspace.tenant_id, 'user.status.updated', {
+            userId,
+            status: 'ACTIVE'
+          }, 2);
+        }
       }
 
-      // Logs to Immutable Ledger
-      await pool.query(`
-        INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
-        VALUES ($1, $2, $3)
-      `, [req.user?.userId, isBlacklisted ? 'GLOBAL_BLACKLIST_APPLIED' : 'GLOBAL_BLACKLIST_LIFTED', req.ip]);
+      await QueryService.logSuperAdminEvent(
+        req.user?.userId!, 
+        isBlacklisted ? 'GLOBAL_BLACKLIST_APPLIED' : 'GLOBAL_BLACKLIST_LIFTED', 
+        req.ip || '127.0.0.1', 
+        { target_user_id: userId }
+      );
 
-      // Send Email Notification
       try {
-        const userRes = await pool.query('SELECT email FROM users WHERE id = $1', [userId]);
-        if (userRes.rows.length > 0) {
-          const targetEmail = userRes.rows[0].email;
+        const targetEmail = await QueryService.getUserEmailById(userId);
+        if (targetEmail) {
           await EmailService.sendGlobalBlacklistNotification(targetEmail, isBlacklisted);
         }
       } catch (emailErr) {
@@ -243,27 +486,14 @@ export class SuperAdminController {
         message: isBlacklisted ? 'Target neutralized globally.' : 'Access restored.',
         isBlacklisted 
       });
-    } catch (err) {
-      next(err);
-    }
+    } catch (err) { next(err); }
   } 
-  
-  // Fetches SuperAdmin Audit Ledger
+
   static async getAuditLogs(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      const query = `
-        SELECT sal.id, sal.action, sal.ip_address, sal.created_at, sal.target_tenant_id,
-               u.email as actor_email, u.first_name, u.last_name
-        FROM superadmin_audit_logs sal
-        LEFT JOIN users u ON sal.actor_id = u.id
-        ORDER BY sal.created_at DESC
-        LIMIT 100;
-      `;
-      const result = await pool.query(query);
-      return res.json(result.rows);
-    } catch (err) {
-      next(err);
-    }
+      const logs = await QueryService.getSuperAdminAuditLogs();
+      return res.json(logs);
+    } catch (err) { next(err); }
   }
 
   // Get Deep Telemetry (Slow Queries, etc.)
@@ -284,21 +514,21 @@ export class SuperAdminController {
   }
 
   // Flush Telemetry Caches
-  static async flushTelemetry(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+ static async flushTelemetry(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
-      // Safely deletes ONLY the telemetry tracking keys, leaving user sessions intact
       await redisClient.del('telemetry:db:slow_queries');
       await redisClient.set('telemetry:db:slow_query_count', '0');
 
-      // Logs this action to the immutable ledger
-      await pool.query(`
-        INSERT INTO superadmin_audit_logs (actor_id, action, ip_address)
-        VALUES ($1, $2, $3)
-      `, [req.user?.userId, 'TELEMETRY_FLUSHED', req.ip || '127.0.0.1']);
+      const purgedCount = await QueryService.flushDeadLetterQueue();
 
-      return res.json({ success: true, message: 'Telemetry buffer flushed successfully.' });
-    } catch (err) {
-      next(err);
+      await QueryService.logSuperAdminEvent(req.user?.userId!, 'TELEMETRY_FLUSHED', req.ip || '127.0.0.1', { purgedGhostWebhooks: purgedCount });
+
+      return res.json({ 
+        success: true, 
+        message: `Telemetry buffer flushed successfully and ${purgedCount} dead-letter events purged from the ledger.` 
+      });
+    } catch (err) { 
+        next(err); 
     }
   }
 }

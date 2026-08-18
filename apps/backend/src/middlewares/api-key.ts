@@ -2,43 +2,38 @@ import { Request, Response, NextFunction } from 'express';
 import { CryptoService } from '../services/crypto.service.js';
 import { pool } from '../db/index.js';
 
-export interface ApiKeyRequest extends Request {
-  tenantId?: string;
+export interface AppRequest extends Request {
+  appId?: string;
 }
 
-export async function requireApiKey(req: ApiKeyRequest, res: Response, next: NextFunction) {
+export async function requireAppAuth(req: AppRequest, res: Response, next: NextFunction) {
   try {
-    const rawApiKey = req.headers['x-api-key'] as string;
+    // Standard M2M Client Credentials Headers
+    const clientId = req.headers['x-client-id'] as string;
+    const clientSecret = req.headers['x-client-secret'] as string;
 
-    if (!rawApiKey || !rawApiKey.startsWith('ae_live_')) {
-      return res.status(401).json({ error: 'Missing or malformed API Key. Expected format: sk_live_...' });
+    if (!clientId || !clientSecret) {
+      return res.status(401).json({ error: 'Missing M2M Client ID or Client Secret.' });
     }
 
-    // Hashes the incoming key to safely look it up in the database
-    const keyHash = CryptoService.hashToken(rawApiKey);
+    // Hash the incoming secret to safely look it up in the database
+    const secretHash = CryptoService.hashToken(clientSecret);
 
-    // Queries the database to find the tenant owner
+    // Query the database to find the Enterprise Module owner
     const result = await pool.query(
-      'SELECT tenant_id FROM api_keys WHERE key_hash = $1',
-      [keyHash]
+      'SELECT id FROM apps WHERE client_id = $1 AND client_secret_hash = $2',
+      [clientId, secretHash]
     );
 
     if (result.rows.length === 0) {
-      return res.status(401).json({ error: 'Invalid or revoked API Key' });
+      return res.status(401).json({ error: 'Invalid or revoked M2M Credentials.' });
     }
 
-    const tenantId = result.rows[0].tenant_id;
-
-    pool.query(
-      'UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE key_hash = $1',
-      [keyHash]
-    ).catch(err => console.error('Failed to update API key timestamp:', err));
-
-    // Attaches the Tenant ID and proceed to the controller!
-    req.tenantId = tenantId;
+    // Attach the Module ID and proceed to the controller
+    req.appId = result.rows[0].id;
     next();
   } catch (error) {
-    console.error('API Key Middleware Error:', error);
-    return res.status(500).json({ error: 'Internal server error during API Key validation' });
+    console.error('M2M Middleware Error:', error);
+    return res.status(500).json({ error: 'Internal server error during M2M validation' });
   }
 }

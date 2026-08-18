@@ -2,315 +2,183 @@ import { renderDashboard } from '../views/dashboard.view.js';
 import { authentry } from '../services/authentry.service.js';
 import { pool } from '../config/db.js';
 
+const checkFeatureAccess = (session, moduleName) => {
+  const targetFeature = moduleName.toLowerCase();
+  let accessLevel = null;
+  if (session?.entitlements) {
+    for (const app of Object.values(session.entitlements)) {
+      if (app[targetFeature]) {
+        accessLevel = app[targetFeature];
+        break;
+      }
+    }
+  }
+  return { hasAccess: !!accessLevel, canWrite: accessLevel === 'WRITE' };
+};
+
 export class PortalController {
   static async getDashboard(req, res) {
     const session = req.session; 
+    const tenantId = session.tenantId;
     
-    // Evaluate Access Control
-    const getAccess = (moduleName) => {
-      const mod = session.modules?.find(m => m.name === moduleName);
-      return { hasAccess: !!mod, canWrite: mod?.accessLevel === 'WRITE' };
-    };
-
+    // 🛡️ Notice: We completely removed the custom role checks!
+    // The App only cares about the Module Matrix capabilities.
     const rbac = {
-      orders: getAccess('Order Management'),
-      inventory: getAccess('Inventory Management'),
-      directory: getAccess('Core HR Directory'),
-      isAdmin: session.roles?.includes('System Administrator') || session.isAdmin,
-      isHR: session.roles?.includes('HR Manager'),
-      isFulfillment: session.roles?.includes('Fulfillment Specialist'),
-      isFinance: session.roles?.includes('Financial Controller'),
-      isProductManager: session.roles?.includes('Product Manager') // 👈 NEW ROLE
+      procurement: checkFeatureAccess(session, 'Procurement'),
+      warehouse: checkFeatureAccess(session, 'Warehouse'),
+      logistics: checkFeatureAccess(session, 'Logistics'),
+      directory: checkFeatureAccess(session, 'Core HR Directory'),
+      isAdmin: session.isAdmin // Global tenant admin flag
     };
 
-    const viewData = { rbac, session, recentOrders: [], products: [], auditLogs: [], employees: [] };
+    const viewData = { rbac, session, suppliers: [], inventory: [], shipments: [], auditLogs: [], employees: [] };
 
-    // Fetch Orders
-    if (rbac.orders.hasAccess) {
-      const orderRes = await pool.query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 5');
-      viewData.recentOrders = orderRes.rows;
+    if (rbac.procurement.hasAccess) {
+      const supRes = await pool.query('SELECT * FROM suppliers WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 5', [tenantId]);
+      viewData.suppliers = supRes.rows;
     }
 
-    if (rbac.inventory.hasAccess) {
-      const prodRes = await pool.query('SELECT * FROM products ORDER BY created_at DESC LIMIT 5');
-      viewData.products = prodRes.rows;
+    if (rbac.warehouse.hasAccess) {
+      const invRes = await pool.query('SELECT * FROM inventory_items WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 5', [tenantId]);
+      viewData.inventory = invRes.rows;
     }
 
-    // Fetch Local Employees (Core HR Directory)
+    if (rbac.logistics.hasAccess) {
+      const shipRes = await pool.query('SELECT * FROM shipments WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 5', [tenantId]);
+      viewData.shipments = shipRes.rows;
+    }
+
     if (rbac.directory.hasAccess) {
-      const empRes = await pool.query('SELECT * FROM local_employees ORDER BY first_name ASC');
+      const empRes = await pool.query('SELECT * FROM local_employees WHERE tenant_id = $1 ORDER BY first_name ASC', [tenantId]);
       viewData.employees = empRes.rows;
-    }
-
-    // Fetch Audit Logs
-    if (rbac.isAdmin) {
-      const auditRes = await pool.query('SELECT * FROM client_audit_logs ORDER BY created_at DESC LIMIT 6');
-      viewData.auditLogs = auditRes.rows;
     }
 
     res.send(renderDashboard(viewData));
   }
 
-  // --- BUSINESS LOGIC METHODS ---
-
-  static async createProduct(req, res) {
-    const session = req.session;
-    const { sku, name, price, stock } = req.body;
-
-    const inventoryAccess = session.modules?.find(m => m.name === 'Inventory Management');
-    if (!inventoryAccess || inventoryAccess.accessLevel !== 'WRITE') {
-      return res.status(403).send('Security Exception: WRITE access required for Inventory.');
-    }
-
-    if (!session.roles?.includes('Product Manager')) {
-      return res.status(403).send('Role Violation: Only a Product Manager can create products.');
-    }
+  // --- PROCUREMENT LOGIC ---
+  static async createSupplier(req, res) {
+    const { tenantId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Procurement');
+    
+    if (!access.canWrite) return res.status(403).send('WRITE access required for Procurement.');
 
     try {
-      await pool.query(
-        'INSERT INTO products (sku, name, price, stock) VALUES ($1, $2, $3, $4)',
-        [sku, name, price, stock]
-      );
+      await pool.query('INSERT INTO suppliers (tenant_id, name, contact_email) VALUES ($1, $2, $3)', [tenantId, req.body.name, req.body.contactEmail]);
       res.redirect('/portal/dashboard');
     } catch (err) {
-      res.status(500).send('Database Error: SKU might already exist.');
+      res.status(500).send('Database Error: Contact email might already exist.');
     }
   }
 
-  static async deleteProduct(req, res) {
-    const session = req.session;
-    const { productId } = req.params;
-
-    const inventoryAccess = session.modules?.find(m => m.name === 'Inventory Management');
-    if (!inventoryAccess || inventoryAccess.accessLevel !== 'WRITE') {
-      return res.status(403).json({ success: false, error: 'Unauthorized: WRITE access required.' });
-    }
-
-    // ROLE CHECK: Only Product Managers can delete items
-    if (!session.roles?.includes('Product Manager')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only a Product Manager can delete products.' });
-    }
+  static async deleteSupplier(req, res) {
+    const { tenantId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Procurement');
+    
+    if (!access.canWrite) return res.status(403).json({ success: false, error: 'Unauthorized' });
 
     try {
-      const result = await pool.query('DELETE FROM products WHERE id = $1 RETURNING id', [productId]);
-      if (result.rowCount === 0) return res.status(404).json({ success: false, error: 'Product not found.' });
-      return res.json({ success: true });
-    } catch (err) {
-      return res.status(500).json({ success: false, error: 'Internal server error.' });
-    }
-  }
-
-  static async createOrder(req, res) {
-    const session = req.session;
-    const { customerEmail, totalAmount } = req.body;
-
-    const orderAccess = session.modules?.find(m => m.name === 'Order Management');
-    if (!orderAccess || orderAccess.accessLevel !== 'WRITE') {
-      return res.status(403).send('Security Exception: WRITE access required for Orders.');
-    }
-
-    try {
-      await pool.query(
-        'INSERT INTO orders (customer_email, total_amount, status) VALUES ($1, $2, $3)',
-        [customerEmail, totalAmount, 'PENDING']
-      );
-      res.redirect('/portal/dashboard');
-    } catch (err) {
-      res.status(500).send('Database Error: Could not create order.');
-    }
-  }
-
-  static async processOrder(req, res) {
-    const session = req.session;
-    const { orderId } = req.params;
-
-    const orderModule = session.modules?.find(m => m.name === 'Order Management');
-    if (!orderModule || orderModule.accessLevel !== 'WRITE') {
-      return res.status(403).json({ success: false, error: 'Unauthorized' });
-    }
-
-    try {
-      const result = await pool.query(
-        'UPDATE orders SET status = $1, processed_by = $2 WHERE id = $3 RETURNING *',
-        ['COMPLETED', session.userId, orderId]
-      );
-      if (result.rowCount === 0) return res.status(404).json({ success: false });
-      return res.json({ success: true });
+      const result = await pool.query('DELETE FROM suppliers WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.supplierId, tenantId]);
+      return res.json({ success: result.rowCount > 0 });
     } catch (err) {
       return res.status(500).json({ success: false });
     }
   }
 
-  // --- ORDER MANAGEMENT METHODS ---
-
-  static async createOrder(req, res) {
-    const session = req.session;
-    const { customerEmail, totalAmount } = req.body;
-
-    const orderAccess = session.modules?.find(m => m.name === 'Order Management');
-    if (!orderAccess || orderAccess.accessLevel !== 'WRITE') {
-      return res.status(403).send('Security Exception: WRITE access required for Orders.');
-    }
+  // --- WAREHOUSE LOGIC ---
+  static async createInventoryItem(req, res) {
+    const { tenantId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Warehouse');
+    
+    if (!access.canWrite) return res.status(403).send('WRITE access required.');
 
     try {
-      await pool.query(
-        'INSERT INTO orders (customer_email, total_amount, status) VALUES ($1, $2, $3)',
-        [customerEmail, totalAmount, 'PENDING']
-      );
+      await pool.query('INSERT INTO inventory_items (tenant_id, sku, name, quantity, location) VALUES ($1, $2, $3, $4, $5)', 
+        [tenantId, req.body.sku, req.body.name, req.body.quantity, req.body.location]);
       res.redirect('/portal/dashboard');
-    } catch (err) {
-      res.status(500).send('Database Error: Could not create order.');
-    }
+    } catch (err) { res.status(500).send('Database Error'); }
   }
 
-  static async processOrder(req, res) {
-    const session = req.session;
-    const { orderId } = req.params;
+  static async deleteInventoryItem(req, res) {
+    const { tenantId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Warehouse');
+    
+    if (!access.canWrite) return res.status(403).json({ success: false });
 
-    if (!session.roles?.includes('Fulfillment Specialist')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only a Fulfillment Specialist can process orders.' });
-    }
+    try {
+      const result = await pool.query('DELETE FROM inventory_items WHERE id = $1 AND tenant_id = $2 RETURNING id', [req.params.itemId, tenantId]);
+      return res.json({ success: result.rowCount > 0 });
+    } catch (err) { return res.status(500).json({ success: false }); }
+  }
+
+  // --- LOGISTICS LOGIC ---
+  static async createShipment(req, res) {
+    const { tenantId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Logistics');
+    
+    if (!access.canWrite) return res.status(403).send('WRITE access required.');
+
+    try {
+      await pool.query('INSERT INTO shipments (tenant_id, tracking_number, destination) VALUES ($1, $2, $3)', 
+        [tenantId, req.body.trackingNumber, req.body.destination]);
+      res.redirect('/portal/dashboard');
+    } catch (err) { res.status(500).send('Database Error'); }
+  }
+
+  static async updateShipmentStatus(req, res) {
+    const { tenantId, userId } = req.session;
+    const access = checkFeatureAccess(req.session, 'Logistics');
+    
+    if (!access.canWrite) return res.status(403).json({ success: false });
 
     try {
       const result = await pool.query(
-        'UPDATE orders SET status = $1, processed_by = $2 WHERE id = $3 RETURNING *',
-        ['COMPLETED', session.userId, orderId]
+        'UPDATE shipments SET status = $1, handler_id = $2 WHERE id = $3 AND tenant_id = $4 RETURNING id', 
+        [req.body.status, userId, req.params.shipmentId, tenantId]
       );
-      if (result.rowCount === 0) return res.status(404).json({ success: false, error: 'Order not found.' });
-      return res.json({ success: true, status: 'COMPLETED' });
-    } catch (err) {
-      return res.status(500).json({ success: false, error: 'Internal server error.' });
-    }
-  }
-
-  static async cancelOrder(req, res) {
-    const session = req.session;
-    const { orderId } = req.params;
-
-    if (!session.roles?.includes('Fulfillment Specialist')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only a Fulfillment Specialist can cancel orders.' });
-    }
-
-    try {
-      const result = await pool.query(
-        'UPDATE orders SET status = $1, processed_by = $2 WHERE id = $3 RETURNING *',
-        ['CANCELLED', session.userId, orderId]
-      );
-      if (result.rowCount === 0) return res.status(404).json({ success: false, error: 'Order not found.' });
-      return res.json({ success: true, status: 'CANCELLED' });
-    } catch (err) {
-      return res.status(500).json({ success: false, error: 'Internal server error.' });
-    }
-  }
-
-  static async deleteOrder(req, res) {
-    const session = req.session;
-    const { orderId } = req.params;
-
-    if (!session.roles?.includes('Financial Controller')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only a Financial Controller can permanently delete order records.' });
-    }
-
-    try {
-      const result = await pool.query('DELETE FROM orders WHERE id = $1 RETURNING id', [orderId]);
-      if (result.rowCount === 0) return res.status(404).json({ success: false, error: 'Order not found.' });
-      return res.json({ success: true });
-    } catch (err) {
-      return res.status(500).json({ success: false, error: 'Internal server error.' });
-    }
+      return res.json({ success: result.rowCount > 0 });
+    } catch (err) { return res.status(500).json({ success: false }); }
   }
 
   // --- SDK INTEGRATION METHODS ---
-
   static async inviteEmployee(req, res) {
-    const session = req.session;
-    const rbac = { isAdmin: session.roles?.includes('System Administrator') || session.isAdmin };
-
-    if (!rbac.isAdmin) {
-      return res.status(403).send('Unauthorized. Only Administrators can invite staff.');
-    }
-
-    // Extract the dynamic email from the form submission
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).send('Recipient email is required.');
-    }
-
+    if (!req.session.isAdmin) return res.status(403).send('Unauthorized. Only Admins can invite staff.');
     try {
-      // The SDK method returns the parsed response data
-      const data = await authentry.directory.inviteUser(email, 24); 
-      
-      // Mimic the Admin UI: Differentiate between a brand new user and an existing global user
-      const alertMsg = data.existingUser 
-        ? data.message // e.g., "Existing user mapped to Waiting Room and notified."
-        : `Invite securely dispatched to ${email} via SDK!`;
-
-      // Success: Alert and redirect
-      res.send(`<script>alert("${alertMsg}"); window.location.href="/portal/dashboard";</script>`);
-      
+      const data = await authentry.directory.inviteUser(req.body.email, 24); 
+      res.send(`<script>alert("${data.existingUser ? data.message : 'Invite dispatched via SDK!'}"); window.location.href="/portal/dashboard";</script>`);
     } catch (error) {
-      // Mimic the Admin UI Error Handling: 
-      const errorMessage = error.response?.data?.error || error.message;
-      
-      // Gracefully alert the admin and redirect back
-      res.send(`<script>alert("Notice: ${errorMessage}"); window.location.href="/portal/dashboard";</script>`);
+      res.send(`<script>alert("Notice: ${error.response?.data?.error || error.message}"); window.location.href="/portal/dashboard";</script>`);
     }
   }
 
   static async suspendEmployee(req, res) {
-    const session = req.session;
-    const { userId } = req.params;
-
-    if (!session.roles?.includes('HR Manager')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only an HR Manager can suspend personnel.' });
-    }
-
+    const directoryAccess = checkFeatureAccess(req.session, 'Core HR Directory');
+    if (!directoryAccess.canWrite) return res.status(403).json({ success: false });
+    
     try {
-      // Calls the IDP to terminate the user[cite: 54]
-      await authentry.directory.suspendUser(userId);
-      
-      // Update local projection instantly for UX, though the webhook will also catch it
-      await pool.query("UPDATE local_employees SET status = 'SUSPENDED' WHERE id = $1", [userId]);
-      
-      return res.json({ success: true, message: 'Employee suspended successfully.' });
-    } catch (error) {
-      return res.status(500).json({ success: false, error: error.response?.data?.error || 'SDK Error' });
-    }
+      await authentry.directory.suspendUser(req.params.userId, req.session.tenantId);
+      await pool.query("UPDATE local_employees SET status = 'SUSPENDED' WHERE id = $1 AND tenant_id = $2", [req.params.userId, req.session.tenantId]);
+      return res.json({ success: true, message: 'Employee suspended.' });
+    } catch (error) { return res.status(500).json({ success: false, error: error.message }); }
   }
 
   static async syncEmployee(req, res) {
-    const session = req.session;
-    const { userId } = req.params;
-
-   if (!session.roles?.includes('HR Manager')) {
-      return res.status(403).json({ success: false, error: 'Role Violation: Only an HR Manager can suspend personnel.' });
-    }
+    const directoryAccess = checkFeatureAccess(req.session, 'Core HR Directory');
+    if (!directoryAccess.canWrite) return res.status(403).json({ success: false });
 
     try {
-      // Dispatches emergency SGC webhook from IDP[cite: 54]
-      await authentry.directory.syncUser(userId);
+      await authentry.directory.syncUser(req.params.userId, req.session.tenantId);
       return res.json({ success: true, message: 'Forced sync dispatched.' });
-    } catch (error) {
-      return res.status(500).json({ success: false, error: error.response?.data?.error || 'SDK Error' });
-    }
+    } catch (error) { return res.status(500).json({ success: false, error: error.message }); }
   }
 
   static async fetchLiveEmployeeState(req, res) {
-    const session = req.session;
-    const { userId } = req.params;
-
-    const directoryAccess = session.modules?.find(m => m.name === 'Core HR Directory');
-    if (!directoryAccess) {
-      return res.status(403).json({ success: false, error: 'Unauthorized.' });
-    }
+    const directoryAccess = checkFeatureAccess(req.session, 'Core HR Directory');
+    if (!directoryAccess.hasAccess) return res.status(403).json({ success: false });
 
     try {
-      // Directly queries the IDP database, bypassing local cache[cite: 54]
-      const liveUser = await authentry.directory.getUser(userId);
+      const liveUser = await authentry.directory.getUser(req.params.userId, req.session.tenantId);
       return res.json({ success: true, user: liveUser });
-    } catch (error) {
-      return res.status(500).json({ success: false, error: error.response?.data?.error || 'SDK Error' });
-    }
+    } catch (error) { return res.status(500).json({ success: false, error: error.message }); }
   }
 }

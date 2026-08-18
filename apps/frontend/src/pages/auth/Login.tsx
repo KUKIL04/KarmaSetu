@@ -30,6 +30,7 @@ export default function Login() {
   const [searchParams] = useSearchParams();
   const redirectUri = searchParams.get('redirectUri');
   const targetTenantId = searchParams.get('targetTenantId');
+  const clientId = searchParams.get('clientId');
 
   // Safely extract the target hostname for the UI
   const targetHost = redirectUri ? (() => {
@@ -62,14 +63,17 @@ export default function Login() {
     setError('');
     setIsLoading(true);
     try {
-      const response = await AuthAPI.login(formData.email, formData.password, redirectUri || undefined, targetTenantId || undefined);
+      const response = await AuthAPI.login(formData.email, formData.password, redirectUri || undefined, targetTenantId || undefined, clientId || undefined);
       
       if (response.requiresTenantSelection) {
         setAvailableTenants(response.tenants);
         setTempToken(response.tempToken);
         setStep('WORKSPACE_SELECT');
       } else if (response.redirectUrl) {
-        // TRIGGER POLISHED INTERSTITIAL UX
+        // Establish the True SSO Session in the IDP Frontend first!
+        if (response.accessToken) {
+          login(response.accessToken, response.refreshToken, response.user);
+        }
         executeRedirect(response.redirectUrl);
       } else {
         login(response.accessToken, response.refreshToken, response.user);
@@ -98,9 +102,12 @@ export default function Login() {
     setError('');
     setIsLoading(true);
     try {
-      const response = await AuthAPI.selectWorkspace(tempToken, tenantId, undefined, redirectUri || undefined);
+      const response = await AuthAPI.selectWorkspace(tempToken, tenantId, undefined, redirectUri || undefined, clientId || undefined);
       if (response.redirectUrl) {
-        // TRIGGER POLISHED INTERSTITIAL UX
+        // Establish the True SSO Session!
+        if (response.accessToken) {
+          login(response.accessToken, response.refreshToken, response.user);
+        }
         executeRedirect(response.redirectUrl);
       } else {
         login(response.accessToken, response.refreshToken, response.user);

@@ -163,31 +163,14 @@ export class AdminController {
     } catch (err) { next(err); }
   }
 
-  // Create App Module
-  static async registerModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      const { name, description } = req.body;
-
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context invalid' });
-      if (!name) return res.status(400).json({ error: 'Module name is required' });
-
-      const module = await QueryService.createModule(tenantId, name, description);
-
-      return res.status(201).json({ success: true, module });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  // Fetches all registered modules for the tenant
-  static async getModules(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  // Fetches the physical software suites licensed to this tenant
+  static async getAllocatedApps(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       
-      const modules = await QueryService.getModulesByTenant(tenantId);
-      return res.json(modules);
+      const apps = await QueryService.getTenantAppsWithModules(tenantId);
+      return res.json(apps);
     } catch (err) {
       next(err);
     }
@@ -283,14 +266,14 @@ export class AdminController {
       // Assigns Modules
       if (Array.isArray(moduleIds)) {
         for (const moduleId of moduleIds) {
-          await QueryService.assignUserModule(targetUserId, moduleId, adminId);
+          await QueryService.assignUserModuleOverride(targetUserId, tenantId, moduleId,'READ', adminId);
         }
       }
 
       // Assigns Roles
       if (Array.isArray(roleIds)) {
         for (const roleId of roleIds) {
-          await QueryService.assignUserRole(targetUserId, roleId, adminId);
+          await QueryService.assignUserRole(targetUserId, tenantId, roleId, adminId);
         }
       }
 
@@ -318,7 +301,7 @@ export class AdminController {
         lastName: userRecord?.last_name,
         status: 'ACTIVE',
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isAdmin: userRecord?.is_tenant_admin || false
       }, 1);
 
@@ -343,40 +326,100 @@ export class AdminController {
 
   // --- RBAC ENDPOINTS ---
 
+  // Tenant Admin Creates a Job Title & Bundles Module Access
+  static async createCustomRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const { name, description, bundles } = req.body; // bundles: [{ moduleId, accessLevel }]
+      
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+      if (!name) return res.status(400).json({ error: 'Role name is required' });
+
+      // 1. Create the Custom Role
+      const newRole = await QueryService.createRole(tenantId, name, description || '', false);
+
+      // 2. Map the read/write module bundles to this new role
+      if (Array.isArray(bundles)) {
+        for (const bundle of bundles) {
+          if (bundle.moduleId && bundle.accessLevel) {
+            await QueryService.bundleRoleModule(newRole.id, bundle.moduleId, bundle.accessLevel);
+          }
+        }
+      }
+
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'CUSTOM_ROLE_CREATED', req.ip || '127.0.0.1', 'Browser', { roleName: name });
+
+      return res.status(201).json({ success: true, role: newRole, message: 'Custom role compiled and ready for assignment.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Updates a Custom Role & Re-maps its Bundles
+  static async updateCustomRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const roleId = req.params.roleId as string;
+      const { name, description, bundles } = req.body;
+
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+      
+      // 1. Update core role details
+      const updatedRole = await QueryService.updateRole(roleId, tenantId, name, description);
+      if (!updatedRole) return res.status(404).json({ error: 'Role not found or is a protected system template.' });
+
+      // 2. Clear existing bundles
+      await QueryService.clearRoleBundles(roleId);
+
+      // 3. Re-map new bundles
+      if (Array.isArray(bundles)) {
+        for (const bundle of bundles) {
+          if (bundle.moduleId && bundle.accessLevel) {
+            await QueryService.bundleRoleModule(roleId, bundle.moduleId, bundle.accessLevel);
+          }
+        }
+      }
+
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'CUSTOM_ROLE_UPDATED', req.ip || '127.0.0.1', 'Browser', { roleId, roleName: name });
+
+      return res.json({ success: true, role: updatedRole, message: 'Custom role updated successfully.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Permanently Deletes a Custom Role
+  static async deleteCustomRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const roleId = req.params.roleId as string;
+
+      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
+
+      // Because of ON DELETE CASCADE in Postgres, this automatically wipes out 
+      // all role_modules bundles and user_roles assignments!
+      const deletedRole = await QueryService.deleteRole(roleId, tenantId);
+      
+      if (!deletedRole) {
+        return res.status(404).json({ error: 'Role not found or is a protected system template.' });
+      }
+
+      await QueryService.logEvent(tenantId, req.user?.userId || null, 'CUSTOM_ROLE_DELETED', req.ip || '127.0.0.1', 'Browser', { roleId });
+
+      return res.json({ success: true, message: 'Role permanently deleted.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Fetches System Templates + Tenant's Custom Roles
   static async getRoles(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       
-      const roles = await QueryService.getRoles(tenantId);
+      const roles = await QueryService.getRolesByTenant(tenantId);
       return res.json(roles);
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async getPermissions(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-      
-      const permissions = await QueryService.getPermissions(tenantId);
-      return res.json(permissions);
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async createRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      const { name, description } = req.body;
-      
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-      if (!name) return res.status(400).json({ error: 'Role name is required' });
-
-      const role = await QueryService.createRole(tenantId, name, description);
-      return res.status(201).json(role);
     } catch (err) {
       next(err);
     }
@@ -409,7 +452,7 @@ export class AdminController {
       }
 
       for (const userId of userIds) {
-        await QueryService.assignUserRole(userId, roleId, adminId);
+        await QueryService.assignUserRole(userId, tenantId, roleId, adminId);
       }
       await EventDispatcherService.dispatch(tenantId, 'user.role.granted', { userIds, roleId }, 2);
 
@@ -428,7 +471,7 @@ export class AdminController {
 
       if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
 
-      await QueryService.revokeUserRole(userId, roleId);
+      await QueryService.revokeUserRole(userId, tenantId, roleId);
       await EventDispatcherService.dispatch(tenantId, 'user.role.revoked', { userId, roleId }, 1);
       return res.json({ success: true, message: 'Role revoked successfully' });
     } catch (err) {
@@ -459,7 +502,8 @@ export class AdminController {
       
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
-      await QueryService.revokeModuleAccess(tenantId, userId as string, moduleId as string);
+      await QueryService.removeUserModuleOverride(userId as string, tenantId, moduleId as string);
+      
       await EventDispatcherService.dispatch(tenantId, 'user.module.revoked', { userId, moduleId }, 1);
       return res.json({ success: true, message: 'Access revoked successfully' });
     } catch (err) {
@@ -480,11 +524,16 @@ export class AdminController {
       }
 
       for (const userId of userIds) {
-        await QueryService.assignUserModule(userId, moduleId, adminId, accessLevel);
+        try {
+          await QueryService.assignUserModuleOverride(userId, tenantId, moduleId, accessLevel, adminId);
+        } catch (dbErr: any) {
+          console.error(`❌ DB Error granting module ${moduleId} to user ${userId}:`, dbErr.message);
+          throw dbErr; // Rethrow so it surfaces cleanly
+        }
       }
       await EventDispatcherService.dispatch(tenantId, 'user.module.granted', { userIds, moduleId }, 2);
 
-      return res.json({ success: true, message: `Access granted to ${userIds.length} personnel.` });
+      return res.json({ success: true, message: `Explicit access granted to ${userIds.length} personnel.` });
     } catch (err) {
       next(err);
     }
@@ -494,6 +543,7 @@ export class AdminController {
   static async updateModuleAccessLevel(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const adminId = req.user?.userId;
+      const tenantId = req.user?.tenantId as string;
       const moduleId = req.params.moduleId as string;
       const userId = req.params.userId as string;
       const { accessLevel } = req.body;
@@ -503,61 +553,16 @@ export class AdminController {
         return res.status(400).json({ error: 'Invalid access level' });
       }
 
-      await QueryService.assignUserModule(userId, moduleId, adminId, accessLevel);
+      await QueryService.assignUserModuleOverride(userId, tenantId, moduleId, accessLevel, adminId);
 
+      await EventDispatcherService.dispatch(tenantId, 'user.entitlements.updated', { 
+        userIds: [userId] 
+      }, 1);
+      
       return res.json({ success: true, message: 'Access level updated' });
     } catch (err) {
       next(err);
     }
-  }
-
-  // --- ADD TO MODULES SECTION ---
-  static async updateModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const moduleId = req.params.moduleId as string;
-      const { name, description } = req.body;
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
-      
-      const updated = await QueryService.updateModule(tenantId, moduleId, name, description);
-      return res.json({ success: true, module: updated });
-    } catch (err) { next(err); }
-  }
-
-  static async deleteModule(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const moduleId = req.params.moduleId as string;
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
-      
-      await QueryService.deleteModule(tenantId, moduleId);
-      await QueryService.logEvent(tenantId, req.user?.userId || null, 'MODULE_DELETED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { moduleId });
-      return res.json({ success: true, message: 'Asset and all associated access purged.' });
-    } catch (err) { next(err); }
-  }
-
-  static async updateRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const roleId = req.params.roleId as string;
-      const { name, description } = req.body;
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
-      
-      const updated = await QueryService.updateRole(tenantId, roleId, name, description);
-      return res.json({ success: true, role: updated });
-    } catch (err) { next(err); }
-  }
-
-  static async deleteRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const roleId = req.params.roleId as string;
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
-      
-      await QueryService.deleteRole(tenantId, roleId);
-      await QueryService.logEvent(tenantId, req.user?.userId || null, 'ROLE_DELETED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { roleId });
-      return res.json({ success: true, message: 'Role and all associated personnel purged.' });
-    } catch (err) { next(err); }
   }
 
   // --- SECURITY ENDPOINTS ---
@@ -708,17 +713,14 @@ export class AdminController {
       const settings = await QueryService.getTenantSettings(tenantId);
       
       const themeEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'customTheme');
-      const webhookEntitlement = await QueryService.checkTenantEntitlement(tenantId, 'webhooksIntegration');
 
       return res.json({
         id: settings.id,
-        name: settings.name, 
-        customDomain: themeEntitlement.isAllowed ? settings.custom_domain : '',
+        name: settings.name,
         logoUrl: themeEntitlement.isAllowed ? settings.logo_url : '',
         themeColor: themeEntitlement.isAllowed ? settings.theme_color : '#c87c0a',
         locks: {
-          customTheme: !themeEntitlement.isAllowed,
-          webhooksIntegration: !webhookEntitlement.isAllowed
+          customTheme: !themeEntitlement.isAllowed
         }
       });
     } catch (err) {
@@ -753,7 +755,7 @@ export class AdminController {
       const tenantId = req.user?.tenantId;
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       
-      const { name, customDomain, logoUrl, themeColor } = req.body;
+      const { name, logoUrl, themeColor } = req.body;
       if (!name) return res.status(400).json({ error: 'Company Name is required' });
 
       // Fetches current settings to check if the logo was actually replaced
@@ -766,7 +768,6 @@ export class AdminController {
       // Otherwise, securely reverts to the previous values from the database
       const finalLogoUrl = themeEntitlement.isAllowed ? logoUrl : currentTenant.logo_url;
       const finalThemeColor = themeEntitlement.isAllowed ? themeColor : currentTenant.theme_color;
-      const finalCustomDomain = themeEntitlement.isAllowed ? customDomain : currentTenant.custom_domain;
 
       // Obliterates the old image from the hard drive ONLY if it was legally replaced
       if (currentTenant && currentTenant.logo_url && currentTenant.logo_url !== finalLogoUrl) {
@@ -779,7 +780,6 @@ export class AdminController {
       // Commits the final state to PostgreSQL
       const updatedSettings = await QueryService.updateTenantSettings(tenantId, {
         name,
-        customDomain: finalCustomDomain,
         logoUrl: finalLogoUrl,
         themeColor: finalThemeColor
       });
@@ -911,210 +911,5 @@ export class AdminController {
     } catch (err) {
       next(err);
     }
-  }
-
-  // --- WEBHOOK MANAGEMENT ENDPOINTS ---
-
-  static async registerWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      const { url, events } = req.body;
-
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context invalid' });
-      if (!url) return res.status(400).json({ error: 'Webhook URL is required' });
-
-      // Generates the HMAC signing secret
-      const signingSecret = CryptoService.generateWebhookSecret();
-
-      const endpoint = await QueryService.createWebhookEndpoint(tenantId, url, signingSecret, events);
-
-      await QueryService.logEvent(
-        tenantId,
-        req.user?.userId || null,
-        'WEBHOOK_ENDPOINT_REGISTERED',
-        req.ip || '127.0.0.1',
-        req.headers['user-agent'] || 'unknown',
-        { url, events }
-      );
-
-      return res.status(201).json({
-        success: true,
-        endpointId: endpoint.id,
-        signingSecret: endpoint.signing_secret,
-        message: 'Webhook endpoint registered successfully.'
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async getWebhooks(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-      
-      const webhooks = await QueryService.getWebhooksByTenant(tenantId);
-      return res.json(webhooks);
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  static async deleteWebhook(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      const webhookId = req.params.id as string;
-      
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-
-      const deleted = await QueryService.deleteWebhookEndpoint(webhookId, tenantId);
-      
-      if (!deleted) {
-        return res.status(404).json({ error: 'Webhook not found' });
-      }
-
-      await QueryService.logEvent(
-        tenantId,
-        req.user?.userId || null,
-        'WEBHOOK_ENDPOINT_DELETED',
-        req.ip || '127.0.0.1',
-        req.headers['user-agent'] || 'unknown',
-        { webhookId }
-      );
-
-      return res.json({ success: true, message: 'Webhook endpoint removed.' });
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  // --- GLOBAL SGC & AUDIT RECOVERY (PRE-FLIGHT CHECK) ---
-  static async getPendingSyncCount(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-
-      // Pre-flight Identies
-      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
-      const syncTargetUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
-
-      // Pre-flight Dead-Letters (Audits, Roles, etc.)
-      const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
-
-      // Sums the total pending actions
-      const totalPending = syncTargetUsers.length + failedDeliveries.length;
-
-      return res.json({
-        success: true,
-        count: totalPending,
-        details: {
-          identities: syncTargetUsers.length,
-          deadLetters: failedDeliveries.length
-        },
-        clientServerWarning: isClientServerDown
-      });
-    } catch (err) {
-      next(err);
-    }
-  }
-  
-  // --- GLOBAL SGC & AUDIT RECOVERY (EXECUTION) ---
-  static async syncAllPendingData(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-    try {
-      const tenantId = req.user?.tenantId;
-      if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
-
-      // DDOS / SPAM PROTECTION: 60-Second Redis Cooldown Lock
-      const lockKey = `lock:sgc_sync:${tenantId}`;
-      const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 60, NX: true });
-
-      if (!acquiredLock) {
-        return res.status(429).json({ 
-          error: 'Global sync is currently cooling down. To prevent overwhelming target infrastructure, please wait 60 seconds.' 
-        });
-      }
-
-      let dispatchedCount = 0;
-
-      // ==========================================
-      // PHASE 1: RECONCILE IDENTITIES
-      // ==========================================
-      const activeIdentityEndpoints = await QueryService.getActiveWebhookEndpoints(tenantId, 'identity.sync.forced');
-      
-      if (activeIdentityEndpoints.length > 0) {
-        const unsyncedUsers = await QueryService.getUnsyncedUsersForTenant(tenantId);
-        
-        for (const user of unsyncedUsers) {
-          const accessContext = await QueryService.getUserAccessContext(user.id, tenantId);
-          
-          const syncPayload = {
-            userId: user.id,
-            email: user.email,
-            firstName: user.first_name,
-            lastName: user.last_name,
-            status: user.workspace_status || user.status, 
-            roles: accessContext?.roles || [],
-            modules: accessContext?.modules || [],
-            isAdmin: user.is_tenant_admin || false
-          };
-
-          await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 2);
-          dispatchedCount++;
-        }
-      }
-
-      // ==========================================
-      // PHASE 2: RESURRECT DEAD-LETTER EVENTS
-      // ==========================================
-      const failedDeliveries = await QueryService.getFailedWebhookDeliveries(tenantId);
-
-      for (const delivery of failedDeliveries) {
-        // Resets the attempts ledger in the database
-        await QueryService.resetDeliveryLog(delivery.id);
-        
-        await EventDispatcherService.resurrect(
-          tenantId,
-          delivery.event_type,
-          delivery.payload,
-          delivery.endpoint_id,
-          delivery.id,
-          3 // Priority 3
-        );
-        dispatchedCount++;
-      }
-
-      // EARLY EXIT
-      if (dispatchedCount === 0) {
-        await redisClient.del(lockKey); 
-        return res.json({
-          success: true,
-          count: 0,
-          alreadySynced: true,
-          clientServerWarning: false,
-          details: 'All state and audit data is fully synchronized. No redundant sync required.'
-        });
-      }
-
-      const isClientServerDown = await QueryService.getRecentWebhookFailures(tenantId);
-
-      await QueryService.logEvent(
-        tenantId,
-        req.user?.userId || null,
-        'GLOBAL_STATE_RECOVERY_TRIGGERED',
-        req.ip || '127.0.0.1',
-        req.headers['user-agent'] || 'unknown',
-        { count: dispatchedCount, serverDownWarning: isClientServerDown }
-      );
-
-      return res.json({ 
-        success: true, 
-        count: dispatchedCount,
-        details: isClientServerDown 
-          ? `Queued ${dispatchedCount} recovery payloads. ⚠️ Warning: Recent webhook deliveries to this tenant have failed. Payloads will retry automatically.`
-          : `Successfully queued ${dispatchedCount} state and event payloads for delivery.` 
-      });
-    } catch (err) {
-      next(err);
-    }
-  }  
+  } 
 }

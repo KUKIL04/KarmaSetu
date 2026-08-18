@@ -4,18 +4,21 @@ import { QueryService } from './query.service.js';
 export class EventDispatcherService {
   
   static async dispatch(tenantId: string, event: string, data: any, priority: number = 2) {
+    // AUTO-INJECT TENANT ID INTO ALL WEBHOOK PAYLOADS
+    const enrichedData = { ...data, tenantId };
+
     // Fetches active endpoints listening for this specific event
-    const endpoints = await QueryService.getActiveWebhookEndpoints(tenantId, event);
+    const endpoints = await QueryService.getActiveWebhooksForTenantEvent(tenantId, event);
 
     for (const endpoint of endpoints) {
       // Logs the intent to deliver
-      const logId = await QueryService.createDeliveryLog(endpoint.id, event, data);
+      const logId = await QueryService.createDeliveryLog(endpoint.id, event, enrichedData);
 
       // Drops into BullMQ with the configured priority and backoff
       await webhookQueue.add('dispatch', {
         tenantId,
         event,
-        data,
+        data: enrichedData,
         endpointId: endpoint.id,
         deliveryLogId: logId
       }, {

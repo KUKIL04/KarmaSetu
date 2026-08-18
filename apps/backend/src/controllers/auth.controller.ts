@@ -1,10 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { QueryService } from '../services/query.service.js';
 import { CryptoService } from '../services/crypto.service.js';
+import { EventDispatcherService } from '../services/event-dispatcher.service.js';
 import { redisClient } from '../db/redis.js';
 import { OtpService } from '../services/otp.service.js';
 import { AuthenticatedRequest } from '../middlewares/auth.js';
-import { ApiKeyRequest } from '../middlewares/api-key.js';
+import { AppRequest } from '../middlewares/api-key.js';
 import crypto from 'crypto';
 
 export class AuthController {
@@ -48,7 +49,7 @@ export class AuthController {
       const expiry = new Date();
       expiry.setDate(expiry.getDate() + 7);
 
-      await QueryService.saveRefreshToken(user.id, 'SYSTEM', hashedRefresh, expiry);
+      await QueryService.saveRefreshToken(user.id, 'SYSTEM', hashedRefresh, expiry, req.ip || '127.0.0.1', req.headers['user-agent'] as string || 'unknown');
 
       // Logs the login event directly to the highly secure superadmin_audit_logs
       await QueryService.logSuperAdminEvent(user.id, 'SUPERADMIN_LOGIN', req.ip || '127.0.0.1');
@@ -88,16 +89,35 @@ export class AuthController {
   // --- THE LOGIN METHOD ---
   static async login(req: Request, res: Response, next: NextFunction) {
     try {
-      const { email, password, redirectUri, targetTenantId } = req.body;
+      const { email, password, redirectUri, targetTenantId, clientId, oldRefreshToken } = req.body;
 
       if (!email || !password) {
         return res.status(400).json({ error: 'Email and Password are required' });
       }
 
       // Checks if they have ANY workspaces
-      const workspaces = await QueryService.getTenantsByEmail(email);
+      let workspaces = await QueryService.getTenantsByEmail(email);
       if (workspaces.length === 0) {
         return res.status(401).json({ error: 'Invalid credentials' });
+      }
+
+      // ==========================================
+      // 🛡️ NEW GATEKEEPER: Client-Aware App Filtering
+      // ==========================================
+      if (clientId) {
+        // 1. Ask the query service which tenants have licensed this specific app
+        const allocatedTenantIds = await QueryService.getAllocatedTenantsForClient(clientId);
+
+        // 2. Filter the user's workspaces to ONLY those licensed for this app
+        workspaces = workspaces.filter(w => allocatedTenantIds.includes(w.tenant_id));
+
+        // 3. If they belong to NO licensed workspaces, block them instantly
+        if (workspaces.length === 0) {
+          return res.status(403).json({ 
+            error: 'APP_NOT_ALLOCATED',
+            message: 'Access Denied: Your workspaces are not licensed for this software suite.' 
+          });
+        }
       }
 
       // OAUTH TARGETING: If a specific target was requested via URL, we isolate it first.
@@ -202,6 +222,12 @@ export class AuthController {
       // --- THE ENTERPRISE CONTEXT AGGREGATION ---
       const accessContext = await QueryService.getUserAccessContext(targetRecord.user_id, targetRecord.tenant_id);
 
+      // KILLS THE OLD SESSION TO PREVENT ORPHANED BROWSER SESSIONS
+      if (oldRefreshToken) {
+        const hashedOldRefresh = CryptoService.hashToken(oldRefreshToken);
+        await QueryService.revokeRefreshToken(hashedOldRefresh);
+      }
+
       // --- THE PROGRESSIVE PROFILING EVALUATION ---
       const profileData = await QueryService.getUserProfileData(targetRecord.user_id, targetRecord.tenant_id);
       const tenantContext = await QueryService.getTenantOnboardingContext(targetRecord.tenant_id);
@@ -213,13 +239,14 @@ export class AuthController {
       const accessToken = CryptoService.generateAccessToken({
         userId: targetRecord.user_id,
         tenantId: targetRecord.tenant_id,
+        tenantName: targetRecord.company_name,
         isAdmin: targetRecord.is_tenant_admin,
         email: targetRecord.email,
         firstName: targetRecord.first_name,
         lastName: targetRecord.last_name,
         status: targetRecord.status,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       });
@@ -229,19 +256,20 @@ export class AuthController {
       const expiry = new Date();
       expiry.setDate(expiry.getDate() + 7);
 
-      await QueryService.saveRefreshToken(targetRecord.user_id, targetRecord.tenant_id, hashedRefresh, expiry);
+      await QueryService.saveRefreshToken(targetRecord.user_id, targetRecord.tenant_id, hashedRefresh, expiry, req.ip || '127.0.0.1', req.headers['user-agent'] as string || 'unknown');
       await QueryService.logEvent(targetRecord.tenant_id, targetRecord.user_id, 'USER_LOGIN', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', {});
 
       const userPayload = {
         id: targetRecord.user_id,
         tenantId: targetRecord.tenant_id,
+        tenantName: targetRecord.company_name,
         email: targetRecord.email,
         firstName: targetRecord.first_name,
         lastName: targetRecord.last_name,
         status: targetRecord.status,
         isAdmin: targetRecord.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       };
@@ -249,7 +277,6 @@ export class AuthController {
       // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
       if (redirectUri) {
         // SECURITY PATCH: Open Redirect Prevention
-        const tenantSettings = await QueryService.getTenantSettings(targetRecord.tenant_id);
         let isValidRedirect = false;
 
         try {
@@ -259,16 +286,20 @@ export class AuthController {
           if (redirectHost === 'localhost' || redirectHost === '127.0.0.1') {
             isValidRedirect = true;
           } 
-          // Allowed the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain) {
-            // Normalize the saved domain to guarantee we are only comparing hostnames
-            const rawSavedDomain = tenantSettings.custom_domain;
-            const normalizedSavedHost = new URL(
-              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
-            ).hostname;
+          // Validate against the SuperAdmin's officially registered App URL
+          else if (clientId) {
+            const apps = await QueryService.getAllApps();
+            const targetApp = apps.find((a: any) => a.client_id === clientId);
 
-            if (redirectHost === normalizedSavedHost) {
-              isValidRedirect = true;
+            if (targetApp && targetApp.production_url) {
+              const rawAppDomain = targetApp.production_url;
+              const normalizedAppHost = new URL(
+                rawAppDomain.startsWith('http') ? rawAppDomain : `https://${rawAppDomain}`
+              ).hostname;
+
+              if (redirectHost === normalizedAppHost) {
+                isValidRedirect = true;
+              }
             }
           }
         } catch (e) {
@@ -295,7 +326,13 @@ export class AuthController {
         finalUrl.searchParams.append('code', authCode);
 
         // Returns the redirect directive to your React frontend
-        return res.json({ success: true, redirectUrl: finalUrl.toString() });
+        return res.json({ 
+          success: true, 
+          redirectUrl: finalUrl.toString(),
+          accessToken, 
+          refreshToken: rawRefreshToken, 
+          user: userPayload 
+        });
       }
 
       // STANDARD RETURN FOR MODULE_APP
@@ -308,7 +345,7 @@ export class AuthController {
   // --- THE NEW SELECT WORKSPACE METHOD ---
   static async selectWorkspace(req: Request, res: Response, next: NextFunction) {
     try {
-      const { tempToken, tenantId, oldRefreshToken, redirectUri } = req.body;
+      const { tempToken, tenantId, oldRefreshToken, redirectUri, clientId } = req.body;
 
       if (!tempToken || !tenantId) {
         return res.status(400).json({ error: 'Token and Workspace ID are required' });
@@ -360,13 +397,14 @@ export class AuthController {
       const accessToken = CryptoService.generateAccessToken({
         userId: user.id,
         tenantId: user.tenant_id,
+        tenantName: user.company_name,
         isAdmin: user.is_tenant_admin,
         email: user.email,
         firstName: user.first_name,
         lastName: user.last_name,
         status: user.status,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       });
@@ -376,19 +414,20 @@ export class AuthController {
       const expiry = new Date();
       expiry.setDate(expiry.getDate() + 7);
 
-      await QueryService.saveRefreshToken(user.id, user.tenant_id, hashedRefresh, expiry);
+      await QueryService.saveRefreshToken(user.id, user.tenant_id, hashedRefresh, expiry, req.ip || '127.0.0.1', req.headers['user-agent'] as string || 'unknown');
       await QueryService.logEvent(user.tenant_id, user.id, 'USER_LOGIN', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', {});
 
       const userPayload = {
         id: user.id, 
         tenantId: user.tenant_id,
+        tenantName: user.company_name,
         email: user.email, 
         firstName: user.first_name, 
         lastName: user.last_name, 
         status: user.status, 
         isAdmin: user.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       };
@@ -396,7 +435,6 @@ export class AuthController {
       // --- THE AUTHORIZATION CODE REDIRECT FLOW ---
       if (redirectUri) {
         // SECURITY PATCH: Open Redirect Prevention
-        const tenantSettings = await QueryService.getTenantSettings(user.tenant_id);
         let isValidRedirect = false;
 
         try {
@@ -406,16 +444,20 @@ export class AuthController {
           if (redirectHost === 'localhost' || redirectHost === '127.0.0.1') {
             isValidRedirect = true;
           } 
-          // Allowed the tenant's officially registered custom domain
-          else if (tenantSettings?.custom_domain) {
-            // Normalizes the saved domain to guarantee we are only comparing hostnames
-            const rawSavedDomain = tenantSettings.custom_domain;
-            const normalizedSavedHost = new URL(
-              rawSavedDomain.startsWith('http') ? rawSavedDomain : `https://${rawSavedDomain}`
-            ).hostname;
+          // Validate against the SuperAdmin's officially registered App URL
+          else if (clientId) {
+            const apps = await QueryService.getAllApps();
+            const targetApp = apps.find((a: any) => a.client_id === clientId);
 
-            if (redirectHost === normalizedSavedHost) {
-              isValidRedirect = true;
+            if (targetApp && targetApp.production_url) {
+              const rawAppDomain = targetApp.production_url;
+              const normalizedAppHost = new URL(
+                rawAppDomain.startsWith('http') ? rawAppDomain : `https://${rawAppDomain}`
+              ).hostname;
+
+              if (redirectHost === normalizedAppHost) {
+                isValidRedirect = true;
+              }
             }
           }
         } catch (e) {
@@ -436,7 +478,13 @@ export class AuthController {
         const finalUrl = new URL(redirectUri);
         finalUrl.searchParams.append('code', authCode);
 
-        return res.json({ success: true, redirectUrl: finalUrl.toString() });
+        return res.json({ 
+          success: true, 
+          redirectUrl: finalUrl.toString(),
+          accessToken, 
+          refreshToken: rawRefreshToken, 
+          user: userPayload 
+        });
       }
 
       return res.json({ accessToken, refreshToken: rawRefreshToken, user: userPayload });
@@ -494,10 +542,10 @@ export class AuthController {
   }
 
   // --- THE EXCHANGE ENDPOINT (For the SDK) ---
-  static async exchangeCode(req: ApiKeyRequest, res: Response, next: NextFunction) {
+  static async exchangeCode(req: AppRequest, res: Response, next: NextFunction) {
     try {
       const { code } = req.body;
-      const apiTenantId = req.tenantId;
+      const appId = req.appId;
 
       if (!code) return res.status(400).json({ error: 'Authorization code is required' });
 
@@ -510,11 +558,17 @@ export class AuthController {
       }
 
       const data = JSON.parse(dataStr);
+      const targetTenantId = data.tenantId;
 
-      // CRITICAL SECURITY CHECK: Ensure this code actually belongs to the tenant asking for it!
-      if (data.tenantId !== apiTenantId) {
-        console.warn(`[SECURITY WARNING] Tenant ${apiTenantId} attempted to steal auth code meant for ${data.tenantId}`);
-        return res.status(403).json({ error: 'Unauthorized cross-tenant token exchange attempt' });
+      // ==========================================
+      // CRITICAL SECURITY: THE MATRIX GATEKEEPER
+      // ==========================================
+      // Ensure the software suite asking for the tokens is actually licensed to this company!
+      const isAllocated = await QueryService.verifyAppAllocation(appId!, targetTenantId);
+      
+      if (!isAllocated) {
+        console.warn(`[SECURITY WARNING] App ${appId} attempted to steal auth code for Tenant ${targetTenantId}`);
+        return res.status(403).json({ error: 'Unauthorized cross-tenant token exchange attempt. App not allocated.' });
       }
 
       // Burns the code immediately so it can never be reused (Replay Attack Prevention)
@@ -571,7 +625,6 @@ export class AuthController {
       // ONLY returns the safe, public cosmetic data
       return res.json({
         name: settings.name,
-        customDomain: settings.custom_domain,
         logoUrl: entitlement.isAllowed ? settings.logo_url : null,
         themeColor: entitlement.isAllowed ? settings.theme_color : '#e49b0f'
       });
@@ -725,10 +778,54 @@ export class AuthController {
       const hashedRefresh = CryptoService.hashToken(refreshToken);
       
       // Looks up the token ensuring it hasn't been manually revoked
-      const tokenRecord = await QueryService.getRefreshToken(hashedRefresh);
+      const tokenRecord = await QueryService.getRefreshTokenAbsolute(hashedRefresh);
 
       if (!tokenRecord) {
-        return res.status(401).json({ error: 'Invalid or revoked refresh token' });
+        return res.status(401).json({ error: 'Invalid refresh token' });
+      }
+
+      // THE OAUTH TOKEN THEFT TRAP
+     if (tokenRecord.is_revoked) {
+        
+        // --- PREVENT CONCURRENCY SPAM (Refresh Storm Lock) ---
+        const theftLockKey = `lock:token_theft:${hashedRefresh}`;
+
+        // 'NX' ensures it only sets the key if it DOES NOT exist. 
+        // Returns 'OK' if successful, or null if another request beat it by a microsecond.
+        const acquiredLock = await redisClient.set(theftLockKey, 'locked', {
+          NX: true,
+          EX: 60
+        });
+
+        if (acquiredLock === 'OK') {
+          console.warn(`[SECURITY] Token Replay Detected! NUKING SESSIONS FOR USER: ${tokenRecord.user_id}`);
+          
+          // 1. Nuke ALL database sessions globally
+          await QueryService.revokeAllUserTokensGlobally(tokenRecord.user_id);
+          
+          // 2. Audit Logging & Webhook Dispatch
+          if (tokenRecord.tenant_id) {
+            await QueryService.logEvent(
+              tokenRecord.tenant_id, 
+              tokenRecord.user_id, 
+              'TOKEN_THEFT_DETECTED', 
+              req.ip || '127.0.0.1', 
+              req.headers['user-agent'] || 'unknown', 
+              {}
+            );
+            
+            await EventDispatcherService.dispatch(tokenRecord.tenant_id, 'user.session.revoked', {
+              userId: tokenRecord.user_id,
+              reason: 'token_theft_detected'
+            }, 1);
+          } else {
+            await QueryService.logSuperAdminEvent(tokenRecord.user_id, 'TOKEN_THEFT_DETECTED', req.ip || '127.0.0.1');
+          }
+        }
+
+        return res.status(401).json({ 
+          error: 'Compromised session detected. All your active sessions have been terminated for your protection. Please log in again.' 
+        });
       }
 
       // Manually verify the token hasn't expired yet
@@ -782,18 +879,34 @@ export class AuthController {
       const newAccessToken = CryptoService.generateAccessToken({
         userId: user.id,
         tenantId: user.tenant_id,
+        tenantName: user.company_name,
         isAdmin: user.is_tenant_admin,
         email: user.email,
         firstName: user.first_name,
         lastName: user.last_name,
         status: user.status,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       });
 
-      return res.json({ accessToken: newAccessToken });
+      const userPayload = {
+        id: user.id,
+        tenantId: user.tenant_id,
+        tenantName: user.company_name,
+        email: user.email,
+        firstName: user.first_name,
+        lastName: user.last_name,
+        status: user.status,
+        isAdmin: user.is_tenant_admin,
+        roles: accessContext.roles,
+        entitlements: accessContext.entitlements,
+        isProfileIncomplete,
+        isProfileEnforced
+      };
+
+      return res.json({ accessToken: newAccessToken, user: userPayload });
     } catch (err) {
       next(err);
     }
@@ -805,14 +918,24 @@ export class AuthController {
       // Securely extracts identity from the authenticated session middleware
       const userId = req.user?.userId;
       const tenantId = req.user?.tenantId; 
+      const { appName, currentRefreshToken } = req.body;
       
-      if (!userId || !tenantId) {
+      if (!userId || !tenantId || !appName) {
         return res.status(401).json({ error: 'Unauthorized launch request: Session context missing' });
       }
 
-      // Fetches tenant settings to get their registered software domain
-      const tenantSettings = await QueryService.getTenantSettings(tenantId);
-      const targetDomain = tenantSettings?.custom_domain || 'http://localhost:5000';
+      // FETCH TARGET APP DESTINATION
+      const appRecord = await QueryService.getAppByName(appName);
+      if (!appRecord) return res.status(404).json({ error: 'Target application not found.' });
+
+
+      // Verify the Tenant actually has a license for this App!
+      const isAllocated = await QueryService.verifyAppAllocation(appRecord.id, tenantId);
+      if (!isAllocated) {
+        return res.status(403).json({ error: 'Cross-Tenant Violation: This workspace is not licensed for this application.' });
+      }
+
+      const targetDomain = appRecord.production_url;
 
       // Re-verifies the user is active and not suspended
       const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
@@ -833,34 +956,40 @@ export class AuthController {
       const accessToken = CryptoService.generateAccessToken({
         userId: userRecord.id,
         tenantId: userRecord.tenant_id,
+        tenantName: userRecord.company_name,
         isAdmin: userRecord.is_tenant_admin,
         email: userRecord.email,
         firstName: userRecord.first_name,
         lastName: userRecord.last_name,
         status: userRecord.status,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       });
 
-      const rawRefreshToken = CryptoService.generateRandomToken();
-      const hashedRefresh = CryptoService.hashToken(rawRefreshToken);
-      const expiry = new Date();
-      expiry.setDate(expiry.getDate() + 7);
+      let rawRefreshToken = currentRefreshToken;
 
-      await QueryService.saveRefreshToken(userRecord.id, userRecord.tenant_id, hashedRefresh, expiry);
+      if (!rawRefreshToken) {
+      rawRefreshToken = CryptoService.generateRandomToken();
+        const hashedRefresh = CryptoService.hashToken(rawRefreshToken);
+        const expiry = new Date();
+        expiry.setDate(expiry.getDate() + 7);
+
+        await QueryService.saveRefreshToken(userRecord.id, userRecord.tenant_id, hashedRefresh, expiry, req.ip || '127.0.0.1', req.headers['user-agent'] as string || 'unknown');
+      }  
 
       const userPayload = {
         id: userRecord.id,
         tenantId: userRecord.tenant_id,
+        tenantName: userRecord.company_name,
         email: userRecord.email,
         firstName: userRecord.first_name,
         lastName: userRecord.last_name,
         status: userRecord.status,
         isAdmin: userRecord.is_tenant_admin,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced
       };
@@ -880,7 +1009,8 @@ export class AuthController {
 
       // Constructs the absolute callback URL for the client software
       const cleanDomain = targetDomain.startsWith('http') ? targetDomain : `https://${targetDomain}`;
-      const callbackUrl = `${cleanDomain}/callback?code=${authCode}`;
+      const normalizedDomain = cleanDomain.endsWith('/') ? cleanDomain.slice(0, -1) : cleanDomain; // Prevents double slashes
+      const callbackUrl = `${normalizedDomain}/callback?code=${authCode}`;
 
       return res.json({ success: true, redirectUrl: callbackUrl });
     } catch (err) {

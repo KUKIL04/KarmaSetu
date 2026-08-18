@@ -16,7 +16,7 @@ export default function GlobalUsers() {
 
   const fetchUsers = async () => {
     try {
-      const data = await SuperAdminAPI.listGlobalUsers();
+      const data = await SuperAdminAPI.Users.list();
       setUsers(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error("Failed to fetch global users", err);
@@ -40,7 +40,7 @@ export default function GlobalUsers() {
 
     setProcessingId(user.id);
     try {
-      await SuperAdminAPI.blacklistUser(user.id, !isCurrentlyBlacklisted);
+      await SuperAdminAPI.Users.blacklist(user.id, !isCurrentlyBlacklisted);
       setUsers(users.map(u => 
         u.id === user.id ? { ...u, is_blacklisted: !isCurrentlyBlacklisted } : u
       ));

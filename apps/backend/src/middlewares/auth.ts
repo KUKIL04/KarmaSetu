@@ -21,7 +21,7 @@ export interface AuthenticatedRequest extends Request {
     lastName?: string;
     status?: 'UNVERIFIED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED';
     roles?: string[];
-    modules?: Array<{ name: string; accessLevel: string }>;
+    entitlements?: Record<string, Record<string, string>>;
     isProfileIncomplete?: boolean;
     isProfileEnforced?: boolean;
   };

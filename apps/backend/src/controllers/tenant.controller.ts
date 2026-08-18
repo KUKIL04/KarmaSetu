@@ -9,7 +9,7 @@ export class TenantController {
   static async registerTenant(req: Request, res: Response, next: NextFunction) {
     try {
       const { 
-        companyName, customDomain, logoUrl, themeColor, 
+        companyName, logoUrl, themeColor, 
         legalName, taxId, registrationNumber, industry, orgSize, 
         addressStreet, addressCity, addressState, addressPincode,
         adminEmail, adminPassword, 
@@ -44,10 +44,12 @@ export class TenantController {
 
       // Safe to create the Tenant (Credentials are valid)
       const tenant = await QueryService.createTenant({
-        companyName, domain: customDomain, logoUrl, themeColor,
+        companyName, logoUrl, themeColor,
         legalName, taxId, registrationNumber, industry, orgSize,
         addressStreet, addressCity, addressState, addressPincode
       });
+
+      await QueryService.cloneSystemRolesToTenant(tenant.id);
 
       let finalAdminUser;
 

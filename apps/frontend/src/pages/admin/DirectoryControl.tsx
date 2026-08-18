@@ -20,10 +20,8 @@ export default function DirectoryControl() {
   const columnsMenuRef = useRef<HTMLDivElement>(null);
 
   const [modal, setModal] = useState<{ 
-    isOpen: boolean; type: 'RESET' | 'UNLOCK' | 'TOGGLE_STATUS' | 'SGC_SYNC' | null; user: any | null;
-    isPreFlightLoading?: boolean; preFlightData?: { count: number; isDown: boolean } | null;
-    syncDetails?: { count?: number; message: string; isDown?: boolean; isError?: boolean } | null; 
-  }>({ isOpen: false, type: null, user: null, isPreFlightLoading: false, preFlightData: null, syncDetails: null });
+    isOpen: boolean; type: 'RESET' | 'UNLOCK' | 'TOGGLE_STATUS' | null; user: any | null;
+  }>({ isOpen: false, type: null, user: null });
 
   useEffect(() => { fetchData(); }, []);
 
@@ -69,27 +67,10 @@ export default function DirectoryControl() {
     setTimeout(() => setMessage({ type: '', text: '' }), 5000);
   };
 
-  const handleOpenSyncModal = async () => {
-    setModal({ isOpen: true, type: 'SGC_SYNC', user: null, isPreFlightLoading: true });
-    try {
-      const data = await AdminAPI.getPendingSyncCount();
-      setModal(prev => ({ ...prev, isPreFlightLoading: false, preFlightData: { count: data.count, isDown: data.clientServerWarning } }));
-    } catch (err: any) {
-      setModal(prev => ({ ...prev, isPreFlightLoading: false, syncDetails: { message: err.response?.data?.error || 'Failed to analyze sync queue.', isError: true } }));
-    }
-  };
-
   const executeSecurityAction = async () => {
     if (!modal.type) return;
     setIsProcessing(true);
     try {
-      if (modal.type === 'SGC_SYNC') {
-        const res = await AdminAPI.triggerGlobalSGCSync();
-        setModal(prev => ({ ...prev, syncDetails: { count: res.count, message: res.details, isDown: res.clientServerWarning } }));
-        notify('success', `SGC Sync Initialized: ${res.count} payloads queued.`);
-        setIsProcessing(false);
-        return; 
-      }
       if (!modal.user) return;
       if (modal.type === 'RESET') {
         await AdminAPI.triggerPasswordReset(modal.user.id);
@@ -105,12 +86,8 @@ export default function DirectoryControl() {
       }
       setModal({ isOpen: false, type: null, user: null });
     } catch (err: any) {
-      if (modal.type === 'SGC_SYNC') {
-        setModal(prev => ({ ...prev, syncDetails: { message: err.response?.data?.error || 'Failed to trigger global sync.', isError: true } }));
-      } else {
         notify('error', err.response?.data?.error || `Failed to execute ${modal.type} action`);
         setModal({ isOpen: false, type: null, user: null });
-      }
     } finally {
       setIsProcessing(false);
     }
@@ -183,12 +160,6 @@ export default function DirectoryControl() {
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-800 tracking-tight">Users Control</h1>
             <p className="text-sm sm:text-base text-slate-500 mt-1 font-medium">Manage active accounts, revoke access, and handle recoveries.</p>
           </div>
-          <button 
-            onClick={handleOpenSyncModal}
-            className="shine-btn py-3 px-6 text-white font-bold rounded-xl text-xs tracking-widest uppercase flex items-center justify-center shadow-sm w-full sm:w-auto shrink-0 transition-transform hover:scale-105"
-          >
-            <RefreshCcw className="w-4 h-4 mr-2 shrink-0" /> Global SGC Sync
-          </button>
         </div>
 
         <div className="px-4 sm:px-8 lg:px-12 mt-8 max-w-[1600px] mx-auto space-y-8 pb-12">
@@ -444,31 +415,28 @@ export default function DirectoryControl() {
         </>
       )}
 
-      {/* MODAL (Responsive Sizing Applied) */}
-      {modal.isOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
-          <div className="embossed-card p-6 sm:p-8 w-full max-w-md sm:max-w-lg animate-in fade-in zoom-in-95 duration-200 overflow-y-auto max-h-[90vh]">
+      {/* SECURITY ACTION MODAL */}
+      {modal.isOpen && modal.type && modal.user && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 md:pl-32 lg:pl-140">
+          <div className="embossed-card p-6 sm:p-8 w-full max-w-md animate-in fade-in zoom-in-95 duration-200">
             <div className="flex justify-between items-start mb-6">
               <div className="flex items-center">
                 <div className={`p-3 rounded-2xl mr-4 shadow-inner shrink-0 ${
-                  modal.syncDetails?.isError ? 'bg-red-100 text-red-600' : modal.type === 'SGC_SYNC' || modal.syncDetails ? 'bg-gamboge-100 text-gamboge-600' : modal.type === 'RESET' || (modal.type === 'TOGGLE_STATUS' && modal.user?.status === 'ACTIVE') ? 'bg-red-100 text-red-600' : 'bg-gamboge-100 text-gamboge-600'
+                  modal.type === 'RESET' || (modal.type === 'TOGGLE_STATUS' && modal.user?.status === 'ACTIVE') 
+                    ? 'bg-red-100 text-red-600' : 'bg-gamboge-100 text-gamboge-600'
                 }`}>
-                  {modal.syncDetails?.isError ? <AlertTriangle className="w-5 h-5 sm:w-6 sm:h-6" /> : null}
-                  {!modal.syncDetails?.isError && modal.type === 'SGC_SYNC' && <RefreshCcw className={`w-5 h-5 sm:w-6 sm:h-6 ${isProcessing || modal.isPreFlightLoading ? 'animate-spin' : ''}`} />}
-                  {modal.type === 'RESET' && <AlertTriangle className="w-5 h-5 sm:w-6 sm:h-6" />}
-                  {modal.type === 'UNLOCK' && <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />}
-                  {modal.type === 'TOGGLE_STATUS' && (modal.user?.status === 'ACTIVE' ? <UserX className="w-5 h-5 sm:w-6 sm:h-6" /> : <UserCheck className="w-5 h-5 sm:w-6 sm:h-6" />)}
+                  {modal.type === 'RESET' && <AlertTriangle className="w-6 h-6" />}
+                  {modal.type === 'UNLOCK' && <ShieldAlert className="w-6 h-6" />}
+                  {modal.type === 'TOGGLE_STATUS' && (modal.user?.status === 'ACTIVE' ? <UserX className="w-6 h-6" /> : <UserCheck className="w-6 h-6" />)}
                 </div>
                 <div>
-                  <h3 className="text-base sm:text-lg font-bold text-slate-800 tracking-tight">
-                    {modal.syncDetails?.isError && 'Operation Failed'}
-                    {!modal.syncDetails?.isError && modal.type === 'SGC_SYNC' && 'Global SGC Synchronization'}
+                  <h3 className="text-lg font-bold text-slate-800 tracking-tight">
                     {modal.type === 'RESET' && 'Force Password Reset'}
                     {modal.type === 'UNLOCK' && 'Clear Security Lockout'}
                     {modal.type === 'TOGGLE_STATUS' && (modal.user?.status === 'ACTIVE' ? 'Revoke Workspace Access' : 'Restore Workspace Access')}
                   </h3>
-                  <p className="text-[10px] sm:text-xs font-bold text-slate-500 mt-1 truncate max-w-[200px]">
-                    {modal.type === 'SGC_SYNC' ? 'Workspace-Wide Broadcast' : `Target: ${modal.user?.email}`}
+                  <p className="text-xs font-bold text-slate-500 mt-1 truncate max-w-[200px]">
+                    Target: {modal.user?.email}
                   </p>
                 </div>
               </div>
@@ -477,64 +445,20 @@ export default function DirectoryControl() {
               </button>
             </div>
 
-            <div className="inner-depth p-4 rounded-2xl sm:rounded-3xl mb-6 text-sm font-medium text-slate-600 leading-relaxed min-h-[80px] flex items-center justify-center text-center">
-              {modal.type === 'SGC_SYNC' && modal.isPreFlightLoading && (
-                <div className="flex flex-col items-center text-slate-500 font-bold uppercase tracking-widest text-xs">
-                  <Loader2 className="w-6 h-6 animate-spin mb-3 text-gamboge-500 shrink-0" /> Analyzing directory delta...
-                </div>
-              )}
-              {modal.type === 'SGC_SYNC' && !modal.isPreFlightLoading && modal.preFlightData && !modal.syncDetails && (
-                <div className="text-center py-2 space-y-3 w-full">
-                  <div className="text-3xl font-extrabold text-slate-800">{modal.preFlightData.count}</div>
-                  <div className="text-slate-700 font-bold uppercase tracking-widest text-xs">
-                    {modal.preFlightData.count === 0 ? 'Everything Up To Date' : 'Unsynced Data Detected'}
-                  </div>
-                  {modal.preFlightData.isDown && (
-                    <p className="text-xs p-3 rounded-xl font-medium bg-red-50 text-red-600 border border-red-200 mt-2 text-left flex items-start">
-                      <AlertTriangle className="w-4 h-4 mr-2 shrink-0 mt-0.5" /> Warning: Recent webhook deliveries have failed. The target server may be unreachable.
-                    </p>
-                  )}
-                  <p className="text-xs text-slate-500 mt-2 font-medium">
-                    {modal.preFlightData.count > 0 
-                      ? 'This will reconcile missing identities and replay all stranded dead-letter events (including Audit Logs).' 
-                      : 'All workspace identity states and audit logs are fully synchronized.'}
-                  </p>
-                </div>
-              )}
-              {modal.type === 'SGC_SYNC' && modal.syncDetails?.isError && (
-                 <div className="w-full text-center space-y-2">
-                   <p className="text-xs p-3 rounded-xl font-bold tracking-wide bg-red-50 text-red-600 border border-red-200 flex items-center text-left">
-                     <AlertTriangle className="w-5 h-5 mr-3 shrink-0" /> {modal.syncDetails.message}
-                   </p>
-                 </div>
-              )}
-              {modal.type === 'SGC_SYNC' && modal.syncDetails && !modal.syncDetails.isError && (
-                <div className="text-center py-2 space-y-3 w-full">
-                  <div className={`p-3 rounded-2xl inline-flex items-center justify-center ${modal.syncDetails.isDown ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'}`}>
-                    {modal.syncDetails.isDown ? <AlertTriangle className="w-8 h-8 shrink-0" /> : <Activity className="w-8 h-8 shrink-0" />}
-                  </div>
-                  <div className="text-3xl font-extrabold text-slate-800">{modal.syncDetails.count}</div>
-                  <div className="text-slate-700 font-bold uppercase tracking-widest text-xs">{modal.syncDetails.isDown ? 'Sync Disrupted — Server Unreachable' : modal.syncDetails.count === 0 ? 'Directory Up To Date' : 'Pending States Queued'}</div>
-                  <p className={`text-xs p-3 rounded-xl font-medium ${modal.syncDetails.isDown ? 'bg-red-50 text-red-600 border border-red-200' : 'bg-slate-100 text-slate-500'}`}>{modal.syncDetails.message}</p>
-                </div>
-              )}
-              {modal.type === 'RESET' && <div className="text-left">This will <strong className="text-red-500">instantly terminate all active sessions</strong> and scramble the password.</div>}
+            <div className="inner-depth p-4 rounded-2xl mb-6 text-sm font-medium text-slate-600 leading-relaxed min-h-[80px] flex items-center justify-center text-center">
+              {modal.type === 'RESET' && <div className="text-left">This will <strong className="text-red-500">instantly terminate all active sessions</strong> and scramble the password for {modal.user?.first_name}.</div>}
               {modal.type === 'UNLOCK' && <div className="text-left">This will clear any active Redis lockouts triggered by failed login attempts.</div>}
               {modal.type === 'TOGGLE_STATUS' && modal.user?.status === 'ACTIVE' && <div className="text-left">Are you sure you want to <strong className="text-red-500">revoke access</strong> for {modal.user?.first_name}?</div>}
               {modal.type === 'TOGGLE_STATUS' && modal.user?.status !== 'ACTIVE' && <div className="text-left">Are you sure you want to <strong className="text-green-600">restore access</strong> for {modal.user?.first_name}?</div>}
             </div>
 
             <div className="flex flex-col sm:flex-row space-y-3 sm:space-y-0 sm:space-x-4">
-              {modal.syncDetails || (modal.type === 'SGC_SYNC' && modal.preFlightData?.count === 0) ? (
-                 <button onClick={() => setModal({ isOpen: false, type: null, user: null })} className={`w-full sm:flex-1 py-3 text-white font-bold rounded-2xl text-sm tracking-widest uppercase transition-all ${modal.syncDetails?.isError ? 'bg-slate-800 hover:bg-slate-900' : 'shine-btn'}`}>Acknowledge</button>
-              ) : (
-                <>
-                  <button onClick={() => setModal({ isOpen: false, type: null, user: null })} disabled={isProcessing || modal.isPreFlightLoading} className="w-full sm:flex-1 py-3 text-slate-700 bg-lightgray border border-slate-300 hover:bg-slate-200 shadow-sm font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors">Cancel</button>
-                  <button onClick={executeSecurityAction} disabled={isProcessing || modal.isPreFlightLoading} className={`w-full sm:flex-1 py-3 text-white font-bold rounded-2xl text-sm tracking-widest uppercase disabled:opacity-50 flex justify-center items-center ${modal.type === 'RESET' || (modal.type === 'TOGGLE_STATUS' && modal.user?.status === 'ACTIVE') ? 'bg-red-500 hover:bg-red-600' : 'shine-btn'}`}>
-                    {isProcessing ? <Loader2 className="w-5 h-5 animate-spin shrink-0" /> : 'Confirm Execution'}
-                  </button>
-                </>
-              )}      
+              <button onClick={() => setModal({ isOpen: false, type: null, user: null })} disabled={isProcessing} className="w-full sm:flex-1 py-3 text-slate-700 bg-lightgray border border-slate-300 hover:bg-slate-200 shadow-sm font-bold rounded-2xl text-sm tracking-widest uppercase transition-colors">
+                Cancel
+              </button>
+              <button onClick={executeSecurityAction} disabled={isProcessing} className={`w-full sm:flex-1 py-3 text-white font-bold rounded-2xl text-sm tracking-widest uppercase disabled:opacity-50 flex justify-center items-center ${modal.type === 'RESET' || (modal.type === 'TOGGLE_STATUS' && modal.user?.status === 'ACTIVE') ? 'bg-red-500 hover:bg-red-600' : 'shine-btn'}`}>
+                {isProcessing ? <Loader2 className="w-5 h-5 animate-spin shrink-0" /> : 'Confirm Execution'}
+              </button>
             </div>
           </div>
         </div>

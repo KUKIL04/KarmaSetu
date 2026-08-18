@@ -7,6 +7,9 @@ export class AuthModule {
 
   // 1. HARD BLOCKS (Security Events)
   private localBlacklist: Map<string, number> = new Map();
+  // TENANT LEVEL KILL-SWITCH
+  private tenantBlacklist: Map<string, number> = new Map();
+
   // 2. SOFT FLAGS (RBAC Updates)
   private staleSessions: Map<string, number> = new Map();
 
@@ -32,6 +35,12 @@ export class AuthModule {
     this.localBlacklist.delete(userId);
   }
 
+  // Block an entire company instantly
+  blockTenantLocally(tenantId: string, ttlMs: number = 900000) {
+    this.tenantBlacklist.set(tenantId, Date.now() + ttlMs);
+    console.warn(`🛑 [SDK] Workspace ${tenantId} blocked locally. License revoked.`);
+  }
+
   // --- SOFT STALE SESSION METHODS ---
   markSessionStale(userId: string, ttlMs: number = 900000) {
     this.staleSessions.set(userId, Date.now() + ttlMs);
@@ -48,6 +57,9 @@ export class AuthModule {
     }
     for (const [userId, expiry] of this.staleSessions.entries()) {
       if (now > expiry) this.staleSessions.delete(userId);
+    }
+    for (const [tenantId, expiry] of this.tenantBlacklist.entries()) {
+      if (now > expiry) this.tenantBlacklist.delete(tenantId);
     }
   }
 
@@ -96,7 +108,7 @@ export class AuthModule {
       jwt.verify(token, getKey, { algorithms: ['RS256'] }, (err, decoded) => {
         if (err) return reject(new Error('Invalid or expired session token'));
 
-        const payload = decoded as jwt.JwtPayload & { userId?: string };
+        const payload = decoded as jwt.JwtPayload & { userId?: string, tenantId?: string };
 
         if (payload && payload.userId) {
           // 1. Check Hard Blacklist (Circuit Breaker)
@@ -105,7 +117,15 @@ export class AuthModule {
              return reject(new Error('Session has been revoked locally by security event.'));
           }
 
-          // 2. Check Soft Stale Flag (Force Sync)
+          // 2. CHECK TENANT KILL SWITCH
+          if (payload.tenantId) {
+            const tenantBanExpiry = this.tenantBlacklist.get(payload.tenantId);
+            if (tenantBanExpiry && Date.now() < tenantBanExpiry) {
+               return reject(new Error('Session has been revoked locally: Workspace license has been terminated.'));
+            }
+          }
+
+          // 3. Check Soft Stale Flag (Force Sync)
           const staleExpiry = this.staleSessions.get(payload.userId);
           if (staleExpiry && Date.now() < staleExpiry) {
              // We throw a very specific string so the frontend Axios interceptor can catch it

@@ -17,7 +17,7 @@ export default function TenantList() {
   useEffect(() => {
     const fetchTenants = async () => {
       try {
-        const data = await SuperAdminAPI.listTenants();
+        const data = await SuperAdminAPI.Tenants.list();
         setTenants(Array.isArray(data) ? data : []);
       } catch (err) {
         console.error("Failed to fetch tenants", err);

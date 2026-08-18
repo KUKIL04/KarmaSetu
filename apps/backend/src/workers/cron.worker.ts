@@ -11,54 +11,10 @@ const EVENT_NAME = 'audit.log.batch';
 const QUOTA_SYNC_INTERVAL_MS = 60 * 60 * 1000; 
 
 export const startCronWorker = () => {
-  console.log(`🕒 [Cron Worker] Initialized. Batching audits every ${AUDIT_BATCH_INTERVAL_MS / 60000} mins. Syncing quotas every ${QUOTA_SYNC_INTERVAL_MS / 60000} mins.`);
+  console.log(`🕒 [Cron Worker] Initialized. Syncing API quotas every ${QUOTA_SYNC_INTERVAL_MS / 60000} mins.`);
 
   // ==========================================
-  // 1. AUDIT LOG BATCH WORKER
-  // ==========================================
-  setInterval(async () => {
-    try {
-      const endpoints = await QueryService.getEndpointsBySubscription(EVENT_NAME);
-      
-      if (endpoints.length === 0) return;
-
-      for (const endpoint of endpoints) {
-        const watermarkKey = `webhook:audit_watermark:${endpoint.id}`;
-        const lastSyncStr = await redisClient.get(watermarkKey);
-        
-        const sinceDate = lastSyncStr 
-          ? new Date(lastSyncStr) 
-          : new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-        const logs = await QueryService.getAuditLogsSince(endpoint.tenant_id, sinceDate, 500);
-
-        if (logs.length > 0) {
-          const batchPayload = {
-            count: logs.length,
-            latest_timestamp: logs[logs.length - 1].created_at,
-            logs
-          };
-
-          await EventDispatcherService.dispatch(
-            endpoint.tenant_id, 
-            EVENT_NAME, 
-            batchPayload, 
-            3
-          );
-
-          const latestLogDate = new Date(logs[logs.length - 1].created_at);
-          await redisClient.set(watermarkKey, latestLogDate.toISOString());
-          
-          console.log(`📦 [Cron Worker] Queued ${logs.length} audit logs for Endpoint ${endpoint.id}`);
-        }
-      }
-    } catch (error) {
-      console.error('❌ [Cron Worker] Audit batching execution failed:', error);
-    }
-  }, AUDIT_BATCH_INTERVAL_MS);
-
-  // ==========================================
-  // 2. QUOTA & LEDGER SYNC WORKER (WRITE-BEHIND)
+  // 1. QUOTA & LEDGER SYNC WORKER (WRITE-BEHIND)
   // ==========================================
   setInterval(async () => {
     try {

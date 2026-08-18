@@ -1,6 +1,6 @@
 -- ==========================================
--- ENTERPRISE IDP DATABASE SCHEMA
--- Features: Global Identity, Tenant Isolation, RBAC & SuperAdmin Control
+-- ENTERPRISE IDP DATABASE SCHEMA (Consolidated & Modernized)
+-- Features: Global Identity, Tenant Isolation, Tiered Apps & Modules, RBAC Overrides
 -- ==========================================
 
 -- Enable UUID generation support in PostgreSQL
@@ -28,36 +28,36 @@ EXCEPTION
 END $$;
 
 -- ==========================================
--- 2. CORE PLATFORM ARCHITECTURE
+-- 2. ENTITLEMENT ENGINE
 -- ==========================================
-
-CREATE TABLE IF NOT EXISTS api_keys (
+CREATE TABLE IF NOT EXISTS plan_definitions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  
-  -- Identifier for the tenant's dashboard (e.g., "Production Payroll Server")
-  name VARCHAR(100) NOT NULL, 
-  
-  -- The visible prefix so the tenant can identify the key (e.g., "sk_live_aB3x...")
-  key_prefix VARCHAR(20) NOT NULL, 
-  
-  -- The Argon2 or SHA-256 hash of the full API key
-  key_hash TEXT NOT NULL, 
-  
-  -- Tracking for security audits and billing
-  last_used_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  
-  -- A tenant cannot have two keys with the exact same name
-  UNIQUE(tenant_id, name)
+  code VARCHAR(50) UNIQUE NOT NULL,
+  name VARCHAR(100) NOT NULL,       
+  monthly_price_usd NUMERIC(10, 2) DEFAULT 0.00 NOT NULL,
+  max_mau INT,
+  max_api_requests BIGINT,
+  tier_rank INT DEFAULT 0,
+  is_active BOOLEAN DEFAULT TRUE NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- TENANTS: Isolated Corporate Workspaces
+CREATE TABLE IF NOT EXISTS feature_flags (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  feature_key VARCHAR(100) UNIQUE NOT NULL,
+  description TEXT,
+  min_plan_code VARCHAR(50) NOT NULL REFERENCES plan_definitions(code) ON UPDATE CASCADE,
+  is_globally_enabled BOOLEAN DEFAULT TRUE NOT NULL, 
+  updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+-- ==========================================
+-- 3. CORE PLATFORM ARCHITECTURE
+-- ==========================================
 CREATE TABLE IF NOT EXISTS tenants (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  status tenant_status DEFAULT 'ACTIVE' NOT NULL, -- SuperAdmin kill switch control
+  status tenant_status DEFAULT 'ACTIVE' NOT NULL, 
   company_name VARCHAR(255) NOT NULL,
-  custom_domain VARCHAR(255) UNIQUE, 
   logo_url TEXT,                      
   theme_color VARCHAR(50) DEFAULT '#000000',
   
@@ -74,11 +74,14 @@ CREATE TABLE IF NOT EXISTS tenants (
   address_state VARCHAR(100),
   address_pincode VARCHAR(20),
 
+  -- Profile Config
+  onboarding_schema JSONB DEFAULT '[]'::jsonb,
+  enforce_profile_completion BOOLEAN DEFAULT FALSE,
+
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- USERS: Global Identity Matrix
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   
@@ -90,20 +93,8 @@ CREATE TABLE IF NOT EXISTS users (
   first_name VARCHAR(100) NOT NULL,
   middle_name VARCHAR(100),
   last_name VARCHAR(100) NOT NULL,
-  
-  -- Profile Details
-  gender VARCHAR(20) NOT NULL,
   country_code VARCHAR(10) NOT NULL DEFAULT '91',
-  date_of_birth DATE NOT NULL,
-  alternate_email VARCHAR(255),
-  mother_tongue VARCHAR(100) NOT NULL,
   
-  -- Security Questions
-  security_question_1 VARCHAR(255) NOT NULL,
-  security_answer_1 VARCHAR(255) NOT NULL,
-  security_question_2 VARCHAR(255) NOT NULL,
-  security_answer_2 VARCHAR(255) NOT NULL,
-
   password_hash TEXT NOT NULL, 
 
   -- Global Platform Flags
@@ -114,26 +105,33 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- WORKSPACE MEMBERSHIPS: Mapping Global Users to Isolated Tenants
 CREATE TABLE IF NOT EXISTS workspace_memberships (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   status user_status DEFAULT 'UNVERIFIED' NOT NULL,
   is_tenant_admin BOOLEAN DEFAULT FALSE NOT NULL,
+  custom_profile_data JSONB DEFAULT '{}'::jsonb,
   joined_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
   
   PRIMARY KEY (user_id, tenant_id)
 );
 
 -- ==========================================
--- 3. METERING & BILLING ENGINE
+-- 4. METERING & BILLING ENGINE
 -- ==========================================
 CREATE TABLE IF NOT EXISTS tenant_subscriptions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   
   -- Billing Tier Information
-  plan_tier VARCHAR(50) DEFAULT 'FREE_TIER' NOT NULL, 
+  plan_code VARCHAR(50) REFERENCES plan_definitions(code) DEFAULT 'FREE_TIER',
+  
+  -- Subscription Management
+  payment_provider VARCHAR(50) DEFAULT 'MOCK',
+  external_customer_id VARCHAR(255),
+  external_subscription_id VARCHAR(255),
+  subscription_status VARCHAR(50) DEFAULT 'ACTIVE',
+  auto_renew BOOLEAN DEFAULT TRUE,
   
   -- The current billing window
   current_cycle_start TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -142,31 +140,31 @@ CREATE TABLE IF NOT EXISTS tenant_subscriptions (
   -- Live Metering Counters
   mau_count INT DEFAULT 0 NOT NULL,         
   api_request_count BIGINT DEFAULT 0 NOT NULL, 
+  lifetime_api_calls BIGINT DEFAULT 0 NOT NULL,
   
   -- Configurable Quotas (Null means unlimited)
   max_mau INT DEFAULT 100, 
   max_api_requests BIGINT DEFAULT 10000,
   
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  
   UNIQUE(tenant_id)
 );
 
 -- ==========================================
--- 4. TOKEN LIFECYCLE MANAGEMENT
+-- 5. TOKEN LIFECYCLE MANAGEMENT
 -- ==========================================
--- Secure Refresh Tokens for session rotations
 CREATE TABLE IF NOT EXISTS refresh_tokens (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE,
   token_hash VARCHAR(255) NOT NULL UNIQUE, 
   is_revoked BOOLEAN DEFAULT FALSE NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
+  ip_address VARCHAR(45),
+  user_agent TEXT,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- Short-lived, secure invite links generated by HR
 CREATE TABLE IF NOT EXISTS invitations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -179,71 +177,74 @@ CREATE TABLE IF NOT EXISTS invitations (
 );
 
 -- ==========================================
--- 5. ACCESS CONTROL (Modules & RBAC)
+-- 6. SUITES (APPS) & FEATURES (MODULES)
 -- ==========================================
--- Apps / Modules registered inside the tenant
+CREATE TABLE IF NOT EXISTS apps (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name VARCHAR(255) UNIQUE NOT NULL,
+  description TEXT,
+  production_url TEXT NOT NULL,
+  client_id VARCHAR(100) UNIQUE NOT NULL,
+  client_secret_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS modules (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name VARCHAR(255) NOT NULL,
+  app_id UUID NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  name VARCHAR(255) NOT NULL, 
   description TEXT,
-  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  
-  UNIQUE(tenant_id, name)
+  UNIQUE(app_id, name)
 );
 
--- Custom Roles defined by HR 
+CREATE TABLE IF NOT EXISTS tenant_app_allocations (
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  app_id UUID NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  allocated_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  allocated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  PRIMARY KEY (tenant_id, app_id)
+);
+
+-- ==========================================
+-- 7. TENANT-DEFINED ROLES & TEMPLATES
+-- ==========================================
 CREATE TABLE IF NOT EXISTS roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name VARCHAR(255) NOT NULL,
+  tenant_id UUID REFERENCES tenants(id) ON DELETE CASCADE, 
+  name VARCHAR(255) NOT NULL, 
   description TEXT,
+  is_system_template BOOLEAN DEFAULT FALSE NOT NULL,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  
   UNIQUE(tenant_id, name)
 );
 
--- Granular permissions 
-CREATE TABLE IF NOT EXISTS permissions (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-  name VARCHAR(255) NOT NULL, 
-  resource VARCHAR(255) NOT NULL, 
-  description TEXT,
-  created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
-  
-  UNIQUE(tenant_id, name, resource)
-);
-
--- ==========================================
--- 6. JUNCTION TABLES (Mappings)
--- ==========================================
-CREATE TABLE IF NOT EXISTS role_permissions (
-  role_id UUID REFERENCES roles(id) ON DELETE CASCADE NOT NULL,
-  permission_id UUID REFERENCES permissions(id) ON DELETE CASCADE NOT NULL,
-  PRIMARY KEY (role_id, permission_id)
+CREATE TABLE IF NOT EXISTS role_modules (
+  role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  module_id UUID NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  access_level VARCHAR(10) DEFAULT 'READ',
+  PRIMARY KEY (role_id, module_id)
 );
 
 CREATE TABLE IF NOT EXISTS user_roles (
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
-  role_id UUID REFERENCES roles(id) ON DELETE CASCADE NOT NULL,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  role_id UUID NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
   assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  PRIMARY KEY (user_id, role_id)
+  PRIMARY KEY (user_id, tenant_id, role_id)
 );
 
-CREATE TABLE IF NOT EXISTS user_modules (
-  user_id UUID REFERENCES users(id) ON DELETE CASCADE NOT NULL,
-  module_id UUID REFERENCES modules(id) ON DELETE CASCADE NOT NULL,
-  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  assigned_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+CREATE TABLE IF NOT EXISTS user_module_overrides (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  module_id UUID NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
   access_level VARCHAR(10) DEFAULT 'READ',
-  PRIMARY KEY (user_id, module_id)
+  assigned_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  PRIMARY KEY (user_id, tenant_id, module_id)
 );
 
 -- ==========================================
--- 7. PLATFORM SECURITY & AUDIT
+-- 8. PLATFORM SECURITY & AUDIT
 -- ==========================================
--- Platform Threat Intelligence (Global IP Ban Matrix)
 CREATE TABLE IF NOT EXISTS platform_ip_bans (
   ip_address VARCHAR(45) PRIMARY KEY, 
   reason TEXT NOT NULL,               
@@ -252,7 +253,6 @@ CREATE TABLE IF NOT EXISTS platform_ip_bans (
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- Workspace Audit Ledger
 CREATE TABLE IF NOT EXISTS audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id UUID REFERENCES tenants(id) ON DELETE SET NULL,
@@ -264,7 +264,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- SuperAdmin Control Plane Ledger
 CREATE TABLE IF NOT EXISTS superadmin_audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_id UUID REFERENCES users(id) ON DELETE SET NULL, 
@@ -277,28 +276,25 @@ CREATE TABLE IF NOT EXISTS superadmin_audit_logs (
 );
 
 -- ==========================================
--- 8. WEBHOOK & EVENT DELIVERY ENGINE
+-- 9. WEBHOOK & EVENT DELIVERY ENGINE
 -- ==========================================
-
--- Client Webhook Destinations
 CREATE TABLE IF NOT EXISTS webhook_endpoints (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  app_id UUID NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
-  signing_secret VARCHAR(255) NOT NULL, -- Used for HMAC signature
-  subscribed_events JSONB NOT NULL DEFAULT '[]'::jsonb, -- e.g., '["user.session.revoked", "audit.log.batch"]'
+  signing_secret VARCHAR(255) NOT NULL, 
+  subscribed_events JSONB NOT NULL DEFAULT '[]'::jsonb, 
   is_active BOOLEAN DEFAULT TRUE NOT NULL,
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
--- Delivery Ledger (For retry logic and client troubleshooting)
 CREATE TABLE IF NOT EXISTS webhook_delivery_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   endpoint_id UUID NOT NULL REFERENCES webhook_endpoints(id) ON DELETE CASCADE,
   event_type VARCHAR(100) NOT NULL,
   payload JSONB NOT NULL,
-  status VARCHAR(20) DEFAULT 'PENDING' NOT NULL, -- PENDING, SUCCESS, FAILED
+  status VARCHAR(20) DEFAULT 'PENDING' NOT NULL, 
   http_status_code INT,
   attempts INT DEFAULT 0 NOT NULL,
   next_retry_at TIMESTAMPTZ,
@@ -306,22 +302,80 @@ CREATE TABLE IF NOT EXISTS webhook_delivery_logs (
 );
 
 -- ==========================================
--- 9. OPTIMIZATION INDEXES
+-- 10. TRIGGERS & FUNCTIONS
 -- ==========================================
--- Foreign key and join performance indexes
-CREATE INDEX IF NOT EXISTS idx_api_keys_tenant ON api_keys(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_workspace_memberships_tenant ON workspace_memberships(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_invitations_hash ON invitations(token_hash);
-CREATE INDEX IF NOT EXISTS idx_modules_tenant ON modules(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_roles_tenant ON roles(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_permissions_tenant ON permissions(tenant_id);
-CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant ON audit_logs(tenant_id);
+CREATE OR REPLACE FUNCTION cleanup_revoked_app_permissions()
+RETURNS TRIGGER AS $$
+BEGIN
+    -- 1. Delete overrides for this tenant and this specific app's modules
+    DELETE FROM public.user_module_overrides umo
+    USING public.modules m
+    WHERE umo.module_id = m.id 
+      AND umo.tenant_id = OLD.tenant_id 
+      AND m.app_id = OLD.app_id;
 
--- SuperAdmin Access and Security lookup indexes
-CREATE INDEX IF NOT EXISTS idx_users_superadmin ON users(is_superadmin) WHERE is_superadmin = TRUE;
-CREATE INDEX IF NOT EXISTS idx_users_blacklisted ON users(is_blacklisted) WHERE is_blacklisted = TRUE;
+    -- 2. Delete role mappings for this tenant and this specific app's modules
+    DELETE FROM public.role_modules rm
+    USING public.modules m, public.roles r
+    WHERE rm.module_id = m.id 
+      AND rm.role_id = r.id
+      AND r.tenant_id = OLD.tenant_id 
+      AND m.app_id = OLD.app_id;
+
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trigger_cleanup_revoked_app ON public.tenant_app_allocations;
+
+CREATE TRIGGER trigger_cleanup_revoked_app
+AFTER DELETE ON public.tenant_app_allocations
+FOR EACH ROW
+EXECUTE FUNCTION cleanup_revoked_app_permissions();
+
+-- ==========================================
+-- 11. OPTIMIZATION INDEXES
+-- ==========================================
+-- Workspace & Relational Lookups
+CREATE INDEX IF NOT EXISTS idx_workspace_memberships_tenant ON workspace_memberships(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_tenant ON audit_logs(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_tenant_subscriptions_tenant ON tenant_subscriptions(tenant_id);
 
-CREATE INDEX IF NOT EXISTS idx_webhook_endpoints_tenant ON webhook_endpoints(tenant_id);
+-- Tokens & Auth
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_invitations_hash ON invitations(token_hash);
+
+-- Webhook Dispatching 
+CREATE INDEX IF NOT EXISTS idx_webhook_endpoints_app ON webhook_endpoints USING btree (app_id);
 CREATE INDEX IF NOT EXISTS idx_webhook_logs_status ON webhook_delivery_logs(status, next_retry_at);
+
+-- Security Flags
+CREATE INDEX IF NOT EXISTS idx_users_superadmin ON users(is_superadmin) WHERE is_superadmin = TRUE;
+CREATE INDEX IF NOT EXISTS idx_users_blacklisted ON users(is_blacklisted) WHERE is_blacklisted = TRUE;
+
+-- ==========================================
+-- 12. SEED DEFAULT PLANS & FEATURE FLAGS
+-- ==========================================
+INSERT INTO plan_definitions (code, name, monthly_price_usd, max_mau, max_api_requests, tier_rank)
+VALUES 
+  ('FREE_TIER', 'Free Workspace', 0.00, 100, 10000, 0),
+  ('PREMIUM_TIER', 'Premium Workspace', 49.00, NULL, NULL, 10),
+  ('ENTERPRISE', 'Enterprise Workspace', 199.00, NULL, NULL, 20)
+ON CONFLICT (code) DO UPDATE 
+SET monthly_price_usd = EXCLUDED.monthly_price_usd,
+    max_mau = EXCLUDED.max_mau,
+    max_api_requests = EXCLUDED.max_api_requests,
+    tier_rank = EXCLUDED.tier_rank;
+
+INSERT INTO feature_flags (feature_key, description, min_plan_code)
+VALUES 
+  ('unlimitedMau', 'Unlimited Active Users', 'PREMIUM_TIER'),
+  ('unlimitedApi', 'Unlimited API Calls', 'PREMIUM_TIER'),
+  ('customTheme', 'White-label Custom Branding', 'PREMIUM_TIER'),
+  ('customDomains', 'Custom Domain Routing', 'PREMIUM_TIER'),
+  ('advancedRbac', 'Custom RBAC Engine', 'PREMIUM_TIER'),
+  ('ssoIntegration', 'Enterprise SSO (SAML/OIDC)', 'PREMIUM_TIER'),
+  ('microOverages', 'Pay-as-you-go Overages', 'PREMIUM_TIER'),
+  ('webhooksIntegration', 'Real-time Event Webhooks & SGC Sync', 'PREMIUM_TIER')
+ON CONFLICT (feature_key) DO UPDATE 
+SET min_plan_code = EXCLUDED.min_plan_code;

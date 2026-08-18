@@ -7,7 +7,9 @@ import TenantDetails from './pages/tenants/TenantDetails';
 import GlobalUsers from './pages/users/GlobalUsers';
 import AuditLedger from './pages/audits/AuditLedger';
 import SystemTelemetry from './pages/dashboard/SystemTelemetry';
+import SgcHealth from './pages/infrastructure/SgcHealth';
 import FeatureFlags from './pages/dashboard/FeatureFlags';
+import AppsManager from './pages/apps/AppsManager';
 import AdminLogin from './pages/auth/AdminLogin';
 import ProtectedAdminRoute from './components/layout/ProtectedAdminRoute';
 import { AdminAuthProvider } from './hooks/useAdminAuth';
@@ -28,12 +30,13 @@ export default function App() {
               
               {/* Explicitly define the dashboard route */}
               <Route path="/dashboard" element={<PlatformOverview />} />
-              
+              <Route path="/apps" element={<AppsManager />} />
               <Route path="/tenants" element={<TenantList />} />
               <Route path="/tenants/:tenantId" element={<TenantDetails />}/>
               <Route path="/users" element={<GlobalUsers />} />
               <Route path="/audits" element={<AuditLedger />} />
-              <Route path="/telemetry" element={<SystemTelemetry />} />              
+              <Route path="/telemetry" element={<SystemTelemetry />} /> 
+              <Route path="/sgc-health" element={<SgcHealth />} />             
               <Route path="/tiers" element={<FeatureFlags />} />
 
               {/* Future routes: /billing, /security, /audits */}

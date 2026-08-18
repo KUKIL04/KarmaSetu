@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/auth.controller.js';
 import { requireAuth } from '../middlewares/auth.js';
-import { requireApiKey } from '../middlewares/api-key.js';
+import { requireAppAuth } from '../middlewares/api-key.js';
 
 const router: Router = Router();
 
@@ -26,6 +26,6 @@ router.get('/tenant/:tenantId/branding', AuthController.getTenantBranding);
 router.get('/workspaces', requireAuth, AuthController.getAvailableWorkspaces);
 
 // --- SERVER-TO-SERVER OAUTH EXCHANGE ROUTE ---
-router.post('/exchange', requireApiKey, AuthController.exchangeCode);
+router.post('/exchange', requireAppAuth, AuthController.exchangeCode);
 
 export default router;

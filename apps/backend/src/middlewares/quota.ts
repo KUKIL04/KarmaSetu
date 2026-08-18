@@ -1,13 +1,15 @@
 import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from './auth.js';
-import { ApiKeyRequest } from './api-key.js';
+import { AppRequest } from './api-key.js';
 import { QueryService } from '../services/query.service.js';
 import { redisClient } from '../db/redis.js';
 
 export const requireQuota = (resource: 'MAU' | 'API_CALLS') => {
-  return async (req: AuthenticatedRequest | ApiKeyRequest, res: Response, next: NextFunction) => {
+  return async (req: AuthenticatedRequest | AppRequest, res: Response, next: NextFunction) => {
     try {
-      const tenantId = (req as AuthenticatedRequest).user?.tenantId || (req as ApiKeyRequest).tenantId;
+      const tenantId = (req as AuthenticatedRequest).user?.tenantId 
+                    || req.body?.tenantId 
+                    || req.query?.tenantId;
       
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
       if (tenantId === 'SYSTEM') return next(); // SuperAdmin bypass
@@ -33,6 +35,31 @@ export const requireQuota = (resource: 'MAU' | 'API_CALLS') => {
       // API CALLS ENFORCEMENT (Redis-backed)
       // =====================================
       if (resource === 'API_CALLS') {
+        const userId = (req as AuthenticatedRequest).user?.userId;
+
+        // Per-User Sliding Window Rate Limiter (Protects the Company Quota)
+        if (userId) {
+          const currentMinute = new Date().toISOString().slice(0, 16); // e.g., "2026-08-19T02:14"
+          const userThrottleKey = `throttle:user:${userId}:${currentMinute}`;
+          
+          const userRequestsThisMinute = await redisClient.incr(userThrottleKey);
+          if (userRequestsThisMinute === 1) await redisClient.expire(userThrottleKey, 120); // 2 min expiry
+          
+          // Inject standard Enterprise Rate Limit Headers
+          res.setHeader('X-RateLimit-Limit', 150);
+          res.setHeader('X-RateLimit-Remaining', Math.max(0, 150 - userRequestsThisMinute));
+
+          // Hard limit: No single user can make more than 150 API calls per minute
+          if (userRequestsThisMinute > 150) {
+            res.setHeader('Retry-After', 60); // Tells the client script to pause for 60 seconds
+            return res.status(429).json({
+              error: 'Rate Limit Exceeded',
+              code: 'USER_THROTTLED',
+              message: 'You are making requests too quickly. Please slow down.'
+            });
+          }
+        }
+
         // Fetches the limit from Redis Cache
         const limitCacheKey = `quota:api_limit:${tenantId}`;
         let maxAllowedStr = await redisClient.get(limitCacheKey);

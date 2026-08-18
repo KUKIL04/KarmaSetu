@@ -34,7 +34,7 @@ export default function PlatformOverview() {
     setIsLoading(true);
     setError('');
     try {
-      const data = await SuperAdminAPI.getPlatformStats();
+      const data = await SuperAdminAPI.Telemetry.getStats();
       setStats(data);
       setLastRefreshed(new Date());
     } catch (err: any) {

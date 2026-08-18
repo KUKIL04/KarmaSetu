@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { Activity, Loader2, Search } from 'lucide-react';
+import { UAParser } from 'ua-parser-js';
 
 export default function SystemAudits() {
   const [logs, setLogs] = useState<any[]>([]);
@@ -89,7 +90,7 @@ export default function SystemAudits() {
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Timestamp</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Event Type</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Actor</th>
-                    <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">IP Address</th>
+                    <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Network & Device</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Metadata</th>
                   </tr>
                 </thead>
@@ -112,8 +113,20 @@ export default function SystemAudits() {
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-xs sm:text-sm text-slate-700 font-bold whitespace-nowrap">
                           {log.actor_email || 'SYSTEM'}
                         </td>
-                        <td className="py-4 sm:py-5 px-4 sm:px-6 text-xs sm:text-sm text-slate-500 font-mono font-medium whitespace-nowrap">
-                          {log.ip_address || 'N/A'}
+                        <td className="py-4 sm:py-5 px-4 sm:px-6 whitespace-nowrap">
+                          <div className="text-xs sm:text-sm text-slate-500 font-mono font-medium">
+                            {log.ip_address || 'N/A'}
+                          </div>
+                          {log.user_agent && (
+                            <div className="text-[12px] text-slate-500 mt-1 font-sans font-medium">
+                              {(() => {
+                                const parser = new UAParser(log.user_agent);
+                                const browser = parser.getBrowser().name || 'Unknown Browser';
+                                const os = parser.getOS().name || 'Unknown OS';
+                                return `${browser} on ${os}`;
+                              })()}
+                            </div>
+                          )}
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6">
                           <pre className="text-[9px] sm:text-[10px] text-slate-500 bg-slate-200/50 p-2 sm:p-3 rounded-lg overflow-x-auto max-w-[200px] sm:max-w-xs lg:max-w-sm font-mono border border-slate-300 shadow-inner block">

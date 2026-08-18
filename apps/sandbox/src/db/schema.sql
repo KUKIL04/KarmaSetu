@@ -2,51 +2,84 @@
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- ----------------------------------------------------
--- 1. LOCAL IDENTITY PROJECTION (Synced via Webhooks/SGC)
+-- 1. LOCAL IDENTITY PROJECTION (Multi-Tenant Aware)
 -- ----------------------------------------------------
 CREATE TABLE IF NOT EXISTS local_employees (
-    id UUID PRIMARY KEY, -- IDP Global User UUID
-    email VARCHAR(255) UNIQUE NOT NULL,
+    id UUID NOT NULL,            -- IDP Global User UUID
+    tenant_id UUID NOT NULL,     -- The Workspace/Tenant UUID
+    email VARCHAR(255) NOT NULL,
     first_name VARCHAR(100),
     last_name VARCHAR(100),
-    status VARCHAR(50) DEFAULT 'ACTIVE' NOT NULL, -- ACTIVE, SUSPENDED, PENDING
-    roles JSONB DEFAULT '[]'::jsonb NOT NULL,       -- Cache assigned global roles
-    modules JSONB DEFAULT '[]'::jsonb NOT NULL,     -- Cache module permissions
+    status VARCHAR(50) DEFAULT 'ACTIVE' NOT NULL,    -- ACTIVE, SUSPENDED
+    roles JSONB DEFAULT '[]'::jsonb NOT NULL,          -- Cache assigned global roles
+    entitlements JSONB DEFAULT '{}'::jsonb NOT NULL,   -- Cache hierarchical entitlement matrix
     is_tenant_admin BOOLEAN DEFAULT FALSE,
-    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    
+    -- ✅ A user can exist in multiple tenants, so the PK must be composite!
+    PRIMARY KEY (id, tenant_id)
 );
 
 -- ----------------------------------------------------
--- 2. CLIENT AUDIT LEDGER (Webhook Destination for audit.log.batch)
+-- 2. CLIENT AUDIT LEDGER (Multi-Tenant Aware)
 -- ----------------------------------------------------
 CREATE TABLE IF NOT EXISTS client_audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    actor_id UUID REFERENCES local_employees(id) ON DELETE SET NULL,
+    tenant_id UUID NOT NULL,
+    actor_id UUID,
     actor_email VARCHAR(255),
     event_type VARCHAR(100) NOT NULL,
     ip_address VARCHAR(45),
     metadata JSONB DEFAULT '{}'::jsonb NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    received_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    received_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    
+    -- Composite Foreign Key linking to the specific tenant's employee record
+    FOREIGN KEY (actor_id, tenant_id) REFERENCES local_employees(id, tenant_id) ON DELETE SET NULL
 );
 
 -- ----------------------------------------------------
--- 3. DOMAIN BUSINESS ENTITIES (E-Commerce Logic)
+-- 3. DOMAIN: PROCUREMENT MODULE
 -- ----------------------------------------------------
-CREATE TABLE IF NOT EXISTS products (
+CREATE TABLE IF NOT EXISTS suppliers (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    sku VARCHAR(100) UNIQUE NOT NULL,
+    tenant_id UUID NOT NULL,
     name VARCHAR(255) NOT NULL,
-    price DECIMAL(10, 2) NOT NULL,
-    stock INT DEFAULT 0 NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    contact_email VARCHAR(255) NOT NULL,
+    status VARCHAR(50) DEFAULT 'ACTIVE' NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    
+    -- ✅ SKUs/Emails are only unique PER tenant, not globally!
+    UNIQUE (tenant_id, contact_email)
 );
 
-CREATE TABLE IF NOT EXISTS orders (
+-- ----------------------------------------------------
+-- 4. DOMAIN: WAREHOUSE MODULE
+-- ----------------------------------------------------
+CREATE TABLE IF NOT EXISTS inventory_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    processed_by UUID REFERENCES local_employees(id) ON DELETE SET NULL,
-    customer_email VARCHAR(255) NOT NULL,
-    total_amount DECIMAL(10, 2) NOT NULL,
-    status VARCHAR(50) DEFAULT 'PENDING' NOT NULL, -- PENDING, COMPLETED, CANCELLED
-    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
+    tenant_id UUID NOT NULL,
+    sku VARCHAR(100) NOT NULL,
+    name VARCHAR(255) NOT NULL,
+    quantity INT DEFAULT 0 NOT NULL,
+    location VARCHAR(100),
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    
+    UNIQUE (tenant_id, sku)
+);
+
+-- ----------------------------------------------------
+-- 5. DOMAIN: LOGISTICS MODULE
+-- ----------------------------------------------------
+CREATE TABLE IF NOT EXISTS shipments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL,
+    tracking_number VARCHAR(100) NOT NULL,
+    destination VARCHAR(255) NOT NULL,
+    status VARCHAR(50) DEFAULT 'PENDING' NOT NULL, -- PENDING, IN_TRANSIT, DELIVERED
+    handler_id UUID,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    
+    UNIQUE (tenant_id, tracking_number),
+    FOREIGN KEY (handler_id, tenant_id) REFERENCES local_employees(id, tenant_id) ON DELETE SET NULL
 );

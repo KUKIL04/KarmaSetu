@@ -3,11 +3,12 @@ import axios, { AxiosInstance } from 'axios';
 export class HttpClient {
   public client: AxiosInstance;
 
-  constructor(apiKey: string, baseUrl: string) {
+  constructor(clientId: string, clientSecret: string, baseUrl: string) {
     this.client = axios.create({
       baseURL: baseUrl,
       headers: {
-        'x-api-key': apiKey,
+        'x-client-id': clientId,
+        'x-client-secret': clientSecret,
         'Content-Type': 'application/json',
       },
     });

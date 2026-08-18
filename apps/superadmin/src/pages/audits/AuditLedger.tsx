@@ -10,7 +10,7 @@ export default function AuditLedger() {
   useEffect(() => {
     const fetchLogs = async () => {
       try {
-        const data = await SuperAdminAPI.getAuditLogs();
+        const data = await SuperAdminAPI.Telemetry.getAuditLogs();
         setLogs(Array.isArray(data) ? data : []);
       } catch (err) {
         console.error("Failed to fetch audit logs", err);

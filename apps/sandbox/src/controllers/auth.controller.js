@@ -5,10 +5,11 @@ export class AuthController {
   static renderLogin(req, res) {
     res.send(`
       <div style="font-family: sans-serif; max-width: 600px; margin: 100px auto; text-align: center;">
-        <h1 style="color: #1e293b;">Quantum Ecom</h1>
-        <p style="color: #64748b; margin-bottom: 30px;">Secure Employee Portal</p>
-        <a href="${CONFIG.getLoginUrl()}" style="padding: 12px 24px; background: #0f172a; color: white; text-decoration: none; border-radius: 8px; font-weight: bold;">
-          Log in with AuthEntry SSO
+        <div style="width: 64px; height: 64px; background: #4f46e5; border-radius: 16px; margin: 0 auto 20px; display: flex; align-items: center; justify-content: center; font-size: 32px;">📦</div>
+        <h1 style="color: #1e293b; margin-bottom: 8px;">SCM Workspace</h1>
+        <p style="color: #64748b; margin-bottom: 40px; font-weight: 500;">Global Enterprise Supply Chain Suite</p>
+        <a href="${CONFIG.getLoginUrl()}" style="padding: 14px 32px; background: #0f172a; color: white; text-decoration: none; border-radius: 12px; font-weight: bold; box-shadow: 0 4px 14px 0 rgba(15, 23, 42, 0.39); transition: all 0.2s;">
+          Access Your Workspace
         </a>
       </div>
     `);

@@ -9,6 +9,8 @@ export interface User {
   lastName: string;
   status: 'UNVERIFIED' | 'PENDING' | 'ACTIVE' | 'SUSPENDED';
   isAdmin: boolean;
+  roles?: string[];
+  entitlements?: Record<string, Record<string, string>>;
   isProfileIncomplete?: boolean;
   isProfileEnforced?: boolean;
 }

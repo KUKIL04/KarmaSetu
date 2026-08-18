@@ -2,18 +2,20 @@ import { publicClient, apiClient } from './client';
 
 export const AuthAPI = {
   // Initial authentication
-  login: async (email: string, password: string, redirectUri?: string, targetTenantId?: string) => {
-    const response = await publicClient.post('/auth/login', { email, password, redirectUri, targetTenantId });
+  login: async (email: string, password: string, redirectUri?: string, targetTenantId?: string, clientId?: string) => {
+    const oldRefreshToken = localStorage.getItem('refreshToken') || undefined;
+    const response = await publicClient.post('/auth/login', { email, password, redirectUri, targetTenantId, clientId, oldRefreshToken });
     return response.data;
   },
 
   // Workspace resolution (if user belongs to multiple)
-  selectWorkspace: async (tempToken: string, tenantId: string, oldRefreshToken?: string, redirectUri?: string) => {
+  selectWorkspace: async (tempToken: string, tenantId: string, oldRefreshToken?: string, redirectUri?: string, clientId?: string) => {
     const response = await publicClient.post('/auth/select-workspace', { 
       tempToken, 
       tenantId, 
       oldRefreshToken,
-      redirectUri 
+      redirectUri,
+      clientId
     });
     return response.data;
   },
@@ -76,8 +78,14 @@ export const AuthAPI = {
     return response.data;
   },
 
-  requestLaunchCode: async () => {
-    const response = await apiClient.post('/auth/launch-token');
+  refreshToken: async (refreshToken: string) => {
+    const response = await publicClient.post('/auth/refresh', { refreshToken });
+    return response.data;
+  },
+
+  requestLaunchCode: async (appName: string) => {
+    const currentRefreshToken = localStorage.getItem('refreshToken') || undefined;
+    const response = await apiClient.post('/auth/launch-token', { appName, currentRefreshToken });
     return response.data;
   },
 

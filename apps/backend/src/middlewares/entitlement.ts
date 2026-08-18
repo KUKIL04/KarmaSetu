@@ -1,13 +1,16 @@
 import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from './auth.js';
-import { ApiKeyRequest } from './api-key.js';
+import { AppRequest } from './api-key.js';
 import { QueryService } from '../services/query.service.js';
 import { redisClient } from '../db/redis.js';
 
 export const requireFeature = (featureKey: string) => {
-  return async (req: AuthenticatedRequest | ApiKeyRequest, res: Response, next: NextFunction) => {
+  return async (req: AuthenticatedRequest | AppRequest, res: Response, next: NextFunction) => {
     try {
-      const tenantId = (req as AuthenticatedRequest).user?.tenantId || (req as ApiKeyRequest).tenantId;
+      const tenantId = (req as AuthenticatedRequest).user?.tenantId 
+                    || req.body?.tenantId 
+                    || req.query?.tenantId;
+                    
       if (!tenantId) return res.status(400).json({ error: 'Tenant context lost' });
 
       // SuperAdmins bypass tier restrictions to manage the platform

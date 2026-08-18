@@ -3,8 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { SuperAdminAPI } from '../../api/superadmin.api';
 import { 
-  ArrowLeft, Building2, Activity, ShieldAlert, Power, 
-  Lock, Loader2, Database, Shield, Key, Users, TrendingUp 
+  ArrowLeft, Building2, ShieldAlert, Power, 
+  Loader2, Users, TrendingUp, Layers, CheckCircle2, XCircle
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, Tooltip, 
@@ -16,24 +16,55 @@ export default function TenantDetails() {
   const navigate = useNavigate();
   
   const [tenant, setTenant] = useState<any>(null);
+  const [globalApps, setGlobalApps] = useState<any[]>([]);
+  const [allocatedAppIds, setAllocatedAppIds] = useState<string[]>([]);
+  
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
-  const [activeTab, setActiveTab] = useState<'telemetry' | 'rbac' | 'settings'>('telemetry');
+  const [activeTab, setActiveTab] = useState<'telemetry' | 'allocations' | 'settings'>('telemetry');
   const [error, setError] = useState('');
 
   useEffect(() => {
     const fetchTenantData = async () => {
-      if (!tenantId) return;
+      console.log(`[Diagnostic] 1. fetchTenantData triggered. tenantId from URL:`, tenantId);
+      
+      if (!tenantId) {
+        console.error('[Diagnostic] ❌ No tenantId present in URL parameters!');
+        setError('No Workspace ID provided in URL.');
+        setIsLoading(false); // Fixes the infinite loading trap!
+        return;
+      }
+
       try {
-        const data = await SuperAdminAPI.getTenant(tenantId);
-        setTenant(data);
+        console.log(`[Diagnostic] 2. Firing Promise.all for Tenant Data and Apps...`);
+        const [tenantData, appsData] = await Promise.all([
+          SuperAdminAPI.Tenants.get(tenantId),
+          SuperAdminAPI.Apps.list()
+        ]);
+        
+        console.log(`[Diagnostic] 3. Promise.all RESOLVED!`);
+        console.log(`[Diagnostic] 4. Tenant Data received:`, tenantData);
+        console.log(`[Diagnostic] 5. Global Apps Data received:`, appsData);
+        
+        setTenant(tenantData);
+        setGlobalApps(Array.isArray(appsData) ? appsData : []);
+        setAllocatedAppIds(tenantData.allocated_app_ids || []);
+        
       } catch (err: any) {
-        setError('Failed to fetch workspace telemetry.');
-        if (err.response?.status === 404) navigate('/tenants');
+        console.error('[Diagnostic] ❌ ERROR caught in fetchTenantData:', err);
+        console.error('[Diagnostic] Error Response Data:', err.response?.data);
+        setError(err.response?.data?.error || 'Failed to fetch workspace telemetry.');
+        
+        if (err.response?.status === 404) {
+          console.warn('[Diagnostic] 404 Received. Redirecting to /tenants');
+          navigate('/tenants');
+        }
       } finally {
+        console.log(`[Diagnostic] 6. Entering FINALLY block. Setting isLoading to false.`);
         setIsLoading(false);
       }
     };
+    
     fetchTenantData();
   }, [tenantId, navigate]);
 
@@ -44,12 +75,33 @@ export default function TenantDetails() {
 
     setIsUpdating(true);
     try {
-      const res = await SuperAdminAPI.updateTenantStatus(tenant.id, newStatus);
+      const res = await SuperAdminAPI.Tenants.updateStatus(tenant.id, newStatus);
       setTenant({ ...tenant, status: res.tenant.status });
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to update tenant status.');
+      alert(err.response?.data?.error || 'Failed to update tenant status.');
     } finally {
       setIsUpdating(false);
+    }
+  };
+
+  const handleAllocateApp = async (appId: string) => {
+    if (!tenant) return;
+    try {
+      await SuperAdminAPI.Tenants.allocateApp(tenant.id, appId);
+      setAllocatedAppIds(prev => [...prev, appId]);
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Failed to allocate suite.');
+    }
+  };
+
+  const handleRevokeApp = async (appId: string) => {
+    if (!tenant) return;
+    if (!window.confirm("Revoking this suite will permanently destroy all internal role assignments and overrides for this company. Proceed?")) return;
+    try {
+      await SuperAdminAPI.Tenants.revokeApp(tenant.id, appId);
+      setAllocatedAppIds(prev => prev.filter(id => id !== appId));
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Failed to revoke suite.');
     }
   };
 
@@ -62,10 +114,23 @@ export default function TenantDetails() {
     );
   }
 
-  if (!tenant) return null;
+  if (!tenant) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[400px] text-center">
+        <ShieldAlert className="w-12 h-12 text-red-500 mb-4" />
+        <h2 className="text-xl font-bold text-white mb-2">Workspace Access Denied</h2>
+        <p className="text-slate-400 text-sm max-w-md">
+          {error || 'Could not load workspace data. Check your developer console (F12).'}
+        </p>
+        <Link to="/tenants" className="mt-6 px-6 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition-all">
+          Return to Fleet
+        </Link>
+      </div>
+    );
+  }
+
   const isFrozen = tenant.status === 'FROZEN';
 
-  // Mock historical metric timeline (to be backed by backend aggregated logs)
   const usageHistory = [
     { time: '00:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.1), mau: Math.floor((tenant.mau_count || 10) * 0.4) },
     { time: '04:00', apiCalls: Math.floor((tenant.current_cycle_api_calls || 100) * 0.25), mau: Math.floor((tenant.mau_count || 10) * 0.6) },
@@ -111,15 +176,15 @@ export default function TenantDetails() {
             activeTab === 'telemetry' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'
           }`}
         >
-          Usage Telemetry & Graphs
+          Usage Telemetry
         </button>
         <button
-          onClick={() => setActiveTab('rbac')}
+          onClick={() => setActiveTab('allocations')}
           className={`pb-3 px-4 font-bold text-xs uppercase tracking-widest border-b-2 transition-all ${
-            activeTab === 'rbac' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'
+            activeTab === 'allocations' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'
           }`}
         >
-          Standardized Roles & Permissions
+          Suite Allocations & Licensing
         </button>
         <button
           onClick={() => setActiveTab('settings')}
@@ -127,7 +192,7 @@ export default function TenantDetails() {
             activeTab === 'settings' ? 'border-indigo-500 text-indigo-400' : 'border-transparent text-slate-500 hover:text-slate-300'
           }`}
         >
-          Control Plane & Controls
+          Control Plane & Locks
         </button>
       </div>
 
@@ -135,8 +200,6 @@ export default function TenantDetails() {
       {activeTab === 'telemetry' && (
         <div className="space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* API Request Velocity */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
               <div className="flex items-start justify-between mb-6">
                 <div className="flex items-center text-emerald-400">
@@ -170,7 +233,6 @@ export default function TenantDetails() {
               </div>
             </div>
 
-            {/* Active User Trends */}
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6">
               <div className="flex items-center justify-between mb-6">
                 <div className="flex items-center text-blue-400">
@@ -190,56 +252,73 @@ export default function TenantDetails() {
                 </ResponsiveContainer>
               </div>
             </div>
-
           </div>
         </div>
       )}
 
-      {/* Tab 2: Standardized RBAC */}
-      {activeTab === 'rbac' && (
+      {/* Tab 2: Entitlement Allocations */}
+      {activeTab === 'allocations' && (
         <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-base font-bold text-white">Active Tenant Roles</h3>
-              <p className="text-xs text-slate-500 mt-1">Standardized platform roles and configured custom permissions.</p>
+              <h3 className="text-base font-bold text-white">Licensed Software Suites</h3>
+              <p className="text-xs text-slate-500 mt-1">Manage which enterprise apps this workspace has access to.</p>
             </div>
-            {tenant.plan_tier === 'FREE_TIER' && (
-              <span className="text-[13px] font-bold bg-amber-950/70 text-amber-400 border border-amber-900/50 px-3 py-1 rounded-lg">
-                Custom Roles Disabled (Requires Premium)
-              </span>
-            )}
+            <div className="px-3 py-1.5 bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-lg text-[10px] font-bold uppercase tracking-widest flex items-center">
+              <Layers className="w-3.5 h-3.5 mr-2" />
+              {allocatedAppIds.length} Suites Allocated
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-slate-950 border border-slate-800 p-5 rounded-2xl">
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm font-bold text-white">Tenant Admin</span>
-                <span className="text-[10px] font-mono bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded">SYSTEM STANDARD</span>
-              </div>
-              <p className="text-xs text-slate-400 mb-4">Full administrative domain control within workspace boundaries.</p>
-              <div className="flex flex-wrap gap-1.5">
-                {['tenant:*', 'users:manage', 'keys:manage', 'audit:read'].map(p => (
-                  <span key={p} className="text-[10px] font-mono bg-slate-900 border border-slate-800 text-slate-300 px-2 py-1 rounded">
-                    {p}
-                  </span>
-                ))}
-              </div>
-            </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {globalApps.map((app) => {
+              const isAllocated = allocatedAppIds.includes(app.id);
 
-            <div className="bg-slate-950 border border-slate-800 p-5 rounded-2xl">
-              <div className="flex items-center justify-between mb-3">
-                <span className="text-sm font-bold text-white">Tenant Member</span>
-                <span className="text-[10px] font-mono bg-indigo-950 text-indigo-300 px-2 py-0.5 rounded">SYSTEM STANDARD</span>
-              </div>
-              <p className="text-xs text-slate-400 mb-4">Standard operational user inside assigned modules.</p>
-              <div className="flex flex-wrap gap-1.5">
-                {['modules:read', 'profile:manage'].map(p => (
-                  <span key={p} className="text-[10px] font-mono bg-slate-900 border border-slate-800 text-slate-300 px-2 py-1 rounded">
-                    {p}
-                  </span>
-                ))}
-              </div>
-            </div>
+              return (
+                <div 
+                  key={app.id} 
+                  className={`border p-5 rounded-2xl transition-all ${
+                    isAllocated 
+                      ? 'bg-emerald-950/10 border-emerald-900/50 shadow-[0_0_15px_rgba(16,185,129,0.05)]' 
+                      : 'bg-slate-950 border-slate-800'
+                  }`}
+                >
+                  <div className="flex items-start justify-between mb-4">
+                    <div>
+                      <h4 className="text-sm font-bold text-white">{app.name}</h4>
+                      <p className="text-[10px] text-slate-500 mt-1 font-mono max-w-[150px] truncate">
+                        {app.production_url}
+                      </p>
+                    </div>
+                    {isAllocated ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+                    ) : (
+                      <XCircle className="w-5 h-5 text-slate-600 shrink-0" />
+                    )}
+                  </div>
+                  
+                  <p className="text-xs text-slate-400 mb-6 line-clamp-2 h-8">
+                    {app.description || 'No description provided for this software suite.'}
+                  </p>
+
+                  {isAllocated ? (
+                    <button
+                      onClick={() => handleRevokeApp(app.id)}
+                      className="w-full py-2 bg-slate-900 hover:bg-red-950/40 text-slate-300 hover:text-red-400 border border-slate-700 hover:border-red-900/50 rounded-lg font-bold text-xs uppercase tracking-widest transition-all"
+                    >
+                      Revoke License
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleAllocateApp(app.id)}
+                      className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-bold text-xs uppercase tracking-widest shadow-lg transition-all"
+                    >
+                      Allocate App
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -28,18 +28,22 @@ app.get('/logout', AuthController.logout);
 // --- Protected Quantum Ecom Routes ---
 app.get('/portal/dashboard', requireAuth, PortalController.getDashboard);
 app.post('/portal/invite', requireAuth, PortalController.inviteEmployee);
+
 // --- Core HR Directory SDK Routes ---
 app.post('/portal/directory/:userId/suspend', requireAuth, PortalController.suspendEmployee);
 app.post('/portal/directory/:userId/sync', requireAuth, PortalController.syncEmployee);
 app.get('/portal/directory/:userId/live', requireAuth, PortalController.fetchLiveEmployeeState);
 
-app.post('/portal/products', requireAuth, PortalController.createProduct);
-app.delete('/portal/products/:productId', requireAuth, PortalController.deleteProduct);
-app.post('/portal/orders', requireAuth, PortalController.createOrder);
-app.post('/portal/orders/:orderId/process', requireAuth, PortalController.processOrder);
-app.post('/portal/orders/:orderId/cancel', requireAuth, PortalController.cancelOrder);
-app.delete('/portal/orders/:orderId', requireAuth, PortalController.deleteOrder);
+// SCM Domain Routes
+app.post('/portal/suppliers', requireAuth, PortalController.createSupplier);
+app.delete('/portal/suppliers/:supplierId', requireAuth, PortalController.deleteSupplier);
+
+app.post('/portal/inventory', requireAuth, PortalController.createInventoryItem);
+app.delete('/portal/inventory/:itemId', requireAuth, PortalController.deleteInventoryItem);
+
+app.post('/portal/shipments', requireAuth, PortalController.createShipment);
+app.post('/portal/shipments/:shipmentId/status', requireAuth, PortalController.updateShipmentStatus);
 
 app.listen(CONFIG.PORT, () => {
-  console.log(`📦 Quantum Ecom App running on http://localhost:${CONFIG.PORT}`);
+  console.log(`📦 SCM App running on http://localhost:${CONFIG.PORT}`);
 });

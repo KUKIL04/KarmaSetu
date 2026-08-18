@@ -5,7 +5,7 @@ import { useAdminAuth } from '../../hooks/useAdminAuth';
 import { 
   Terminal, LayoutDashboard, Building2, Users, 
   CreditCard, Activity, Flag, Shield, LogOut, 
-  MoreVertical, ChevronLeft, ChevronRight 
+  MoreVertical, ChevronLeft, ChevronRight, Webhook 
 } from 'lucide-react';
 
 export default function SuperAdminLayout() {
@@ -25,6 +25,7 @@ export default function SuperAdminLayout() {
       label: 'Core Platform',
       items: [
         { name: 'Overview', path: '/dashboard', icon: LayoutDashboard },
+        { name: 'Software Suites', path: '/apps', icon: Terminal },
         { name: 'Tenant Fleet', path: '/tenants', icon: Building2 },
         { name: 'Global Identity', path: '/users', icon: Users },
       ]
@@ -34,6 +35,7 @@ export default function SuperAdminLayout() {
       items: [
         { name: 'Revenue & Billing', path: '/billing', icon: CreditCard, placeholder: true },
         { name: 'System Telemetry', path: '/telemetry', icon: Activity },
+        { name: 'SGC Health & Sync', path: '/sgc-health', icon: Webhook },
       ]
     },
     {
@@ -86,7 +88,7 @@ export default function SuperAdminLayout() {
           }`}
         >
           {/* Inner Content (Hidden when panel is pushed in) */}
-          <div className={`w-64 h-full overflow-hidden transition-opacity duration-300 ${isPanelOpen ? 'opacity-100' : 'opacity-0'}`}>
+          <div className={`w-64 h-full overflow-hidden transition-all duration-300 ${isPanelOpen ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-8 pointer-events-none'}`}>
             <div className="h-full overflow-y-auto py-6 px-4 space-y-8 scrollbar-thin scrollbar-thumb-slate-800">
               {navGroups.map((group, idx) => (
                 <div key={idx}>

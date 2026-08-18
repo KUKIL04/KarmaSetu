@@ -22,16 +22,22 @@ export class UserController {
     }
   }
 
-  // Fetches only the modules explicitly assigned to this user
-  static async getMyModules(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  // REPLACES: getMyModules
+  // Returns the calculated entitlements tree for the frontend Launchpad UI
+  static async getMyAccess(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenantId = req.user?.tenantId;
       const userId = req.user?.userId;
       
       if (!tenantId || !userId) return res.status(400).json({ error: 'Context lost' });
 
-      const modules = await QueryService.getUserAccessibleModules(userId, tenantId);
-      return res.json(modules);
+      // The aggregator does all the heavy lifting (Roles + Overrides + Allocations)
+      const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
+      
+      return res.json({
+        roles: accessContext.roles,
+        entitlements: accessContext.entitlements
+      });
     } catch (err) {
       next(err);
     }
@@ -83,7 +89,7 @@ export class UserController {
         status: userRecord.status || 'ACTIVE',
         isAdmin: userRecord.is_tenant_admin || false,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete: false, // FREEDOM!
         isProfileEnforced: tenantContext?.enforce_profile_completion
       };
@@ -124,7 +130,7 @@ export class UserController {
         status: req.user?.status || 'ACTIVE',
         isAdmin: req.user?.isAdmin || false,
         roles: accessContext.roles,
-        modules: accessContext.modules,
+        entitlements: accessContext.entitlements,
         isProfileIncomplete,
         isProfileEnforced: tenantContext?.enforce_profile_completion
       };

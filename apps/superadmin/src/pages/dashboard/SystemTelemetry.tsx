@@ -9,7 +9,7 @@ export default function SystemTelemetry() {
 
   const fetchTelemetry = async () => {
     try {
-      const data = await SuperAdminAPI.getSystemTelemetry();
+      const data = await SuperAdminAPI.Telemetry.getSystemLogs();
       setSlowQueries(data.slowQueries || []);
     } catch (err) {
       console.error("Failed to fetch telemetry", err);
@@ -29,7 +29,7 @@ export default function SystemTelemetry() {
     
     setIsFlushing(true);
     try {
-      await SuperAdminAPI.flushTelemetry();
+      await SuperAdminAPI.Telemetry.flushBuffer();
       setSlowQueries([]);
     } catch (err) {
       alert("Failed to flush telemetry cache.");
@@ -61,7 +61,7 @@ export default function SystemTelemetry() {
       </div>
 
       {/* Terminal View for Slow Queries */}
-      <div className="bg-[#3f3c37] border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col">
+      <div className="bg-[#cfb384] border border-slate-800 rounded-3xl overflow-hidden shadow-2xl flex flex-col">
         <div className="bg-slate-950 px-4 py-3 border-b border-slate-800 flex items-center">
           <Terminal className="w-4 h-4 text-slate-500 mr-2" />
           <span className="text-xs font-mono text-slate-400 uppercase tracking-widest">telemetry:db:slow_queries (Buffer Limit: 50)</span>
@@ -83,7 +83,7 @@ export default function SystemTelemetry() {
               {slowQueries.map((log, index) => (
                 <div key={index} className="bg-slate-900/30 border border-slate-800/50 rounded-xl p-4 font-mono text-sm relative group">
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                    <div className="flex-1 break-all text-[#6ad08c] leading-relaxed">
+                    <div className="flex-1 break-all text-black leading-relaxed">
                       {log.query}
                     </div>
                     <div className="shrink-0 flex flex-col items-end gap-2">
@@ -91,7 +91,7 @@ export default function SystemTelemetry() {
                         <Clock className="w-3 h-3 mr-1.5" />
                         {log.durationMs}ms
                       </div>
-                      <div className="text-[11px] text-slate-200">
+                      <div className="text-[11px] text-slate-700">
                         {new Date(log.timestamp).toLocaleString()}
                       </div>
                     </div>

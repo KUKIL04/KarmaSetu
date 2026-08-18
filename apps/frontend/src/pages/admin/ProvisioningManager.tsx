@@ -31,7 +31,7 @@ export default function ProvisioningManager() {
     try {
       const [usersRes, modulesRes, rolesRes, invitesRes, billingRes] = await Promise.all([
         AdminAPI.getUsers().catch(() => []), 
-        AdminAPI.getModules().catch(() => []), 
+        AdminAPI.getApps().catch(() => []), 
         AdminAPI.getRoles().catch(() => []), 
         AdminAPI.getPendingInvitations().catch(() => []),
         AdminAPI.getBillingStatus().catch(() => null)
@@ -89,7 +89,7 @@ export default function ProvisioningManager() {
   const handleApproveUser = async (userId: string) => {
     const userSelections = selections[userId] || { modules: [], roles: [] };
     try {
-      await AdminAPI.grantAccess(userId, userSelections.modules, userSelections.roles);
+      await AdminAPI.grantAccess(userId, userSelections.roles);
       notify('success', 'User activated and assets assigned.');
       setSelections(prev => { const next = { ...prev }; delete next[userId]; return next; });
       fetchData(); 
@@ -237,15 +237,14 @@ export default function ProvisioningManager() {
               <table className="w-full text-left border-collapse min-w-[900px]">
                 <thead>
                   <tr className="border-b border-slate-300 text-slate-500 text-[10px] sm:text-xs uppercase tracking-widest whitespace-nowrap">
-                    <th className="py-4 px-4 sm:px-6 font-bold w-1/4">Employee</th>
-                    <th className="py-4 px-4 sm:px-6 font-bold w-1/4">Assign Roles</th>
-                    <th className="py-4 px-4 sm:px-6 font-bold w-1/4">Assign Modules</th>
+                    <th className="py-4 px-4 sm:px-6 font-bold w-1/3">Employee</th>
+                    <th className="py-4 px-4 sm:px-6 font-bold w-1/3">Assign Roles</th>
                     <th className="py-4 px-4 sm:px-6 font-bold text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {pendingUsers.length === 0 ? (
-                    <tr><td colSpan={4} className="py-12 text-center text-slate-500 font-medium">No users currently in the waiting room.</td></tr>
+                    <tr><td colSpan={3} className="py-12 text-center text-slate-500 font-medium">No users currently in the waiting room.</td></tr>
                   ) : (
                     pendingUsers.map(user => (
                       <tr key={user.id} className="border-b border-slate-300/50 hover:bg-slate-50 transition-colors">
@@ -265,19 +264,6 @@ export default function ProvisioningManager() {
                               );
                             })}
                             {roles.length === 0 && <span className="text-[10px] sm:text-xs text-slate-400 font-medium">No roles available</span>}
-                          </div>
-                        </td>
-                        <td className="py-4 sm:py-5 px-4 sm:px-6 align-top">
-                          <div className="flex flex-wrap gap-2 max-w-[280px]">
-                            {modules.map(mod => {
-                              const isSelected = selections[user.id]?.modules?.includes(mod.id);
-                              return (
-                                <button key={mod.id} onClick={() => handleCheckboxChange(user.id, 'modules', mod.id, !isSelected)} className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold transition-all border shrink-0 ${isSelected ? 'bg-gamboge-100 border-gamboge-500 text-gamboge-700 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300 hover:bg-slate-100'}`}>
-                                  {mod.name}
-                                </button>
-                              );
-                            })}
-                            {modules.length === 0 && <span className="text-[10px] sm:text-xs text-slate-400 font-medium">No modules available</span>}
                           </div>
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-right align-middle">

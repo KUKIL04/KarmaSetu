@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { useAuth } from '../../hooks/useAuth';
 import { ShieldAlert, Loader2, PowerOff, Clock } from 'lucide-react';
+import { UAParser } from 'ua-parser-js';
 
 export default function SecurityControl() {
   const { user: currentUser } = useAuth();
@@ -80,6 +81,7 @@ export default function SecurityControl() {
                 <thead className="sticky top-0 bg-slate-50/95 backdrop-blur-sm z-10 shadow-sm">
                   <tr className="text-slate-500 text-[10px] sm:text-xs uppercase tracking-widest whitespace-nowrap">
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">User</th>
+                    <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Network & Device</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Session Created</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300">Token Expiry</th>
                     <th className="py-3 sm:py-4 px-4 sm:px-6 font-bold border-b border-slate-300 text-right">Kill Switch</th>
@@ -94,6 +96,10 @@ export default function SecurityControl() {
                     sessions.map(session => {
                       const isSelf = session.email === currentUser?.email;
 
+                      const parser = session.user_agent ? new UAParser(session.user_agent) : null;
+                      const browser = parser ? parser.getBrowser().name || 'Unknown Browser' : 'Unknown Browser';
+                      const os = parser ? parser.getOS().name || 'Unknown OS' : 'Unknown OS';
+
                       return (
                       <tr key={session.id} className="border-b border-slate-300/50 hover:bg-slate-100 transition-colors">
                         <td className="py-4 sm:py-5 px-4 sm:px-6 whitespace-nowrap">
@@ -102,6 +108,16 @@ export default function SecurityControl() {
                             {isSelf && <span className="ml-2 bg-gamboge-100 text-gamboge-700 text-[10px] px-2 py-0.5 rounded-full uppercase tracking-widest border border-gamboge-200 shadow-inner">You</span>}
                           </div>
                           <div className="text-[10px] sm:text-xs text-slate-500 font-medium mt-1">{session.email}</div>
+                        </td>
+                        <td className="py-4 sm:py-5 px-4 sm:px-6 whitespace-nowrap">
+                          <div className="text-xs sm:text-sm text-slate-500 font-mono font-medium">
+                            {session.ip_address || 'IP Not Logged'}
+                          </div>
+                          {session.user_agent && (
+                            <div className="text-[14px] text-slate-500 mt-1 font-sans font-medium">
+                              {browser} on {os}
+                            </div>
+                          )}
                         </td>
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-xs sm:text-sm text-slate-600 font-medium whitespace-nowrap">
                           <div className="flex items-center">

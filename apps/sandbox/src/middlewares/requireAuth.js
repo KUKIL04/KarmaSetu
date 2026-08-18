@@ -17,6 +17,7 @@ export const requireAuth = async (req, res, next) => {
     // Cryptographically verify the session without making a DB call!
     const session = await authentry.auth.verifySession(token);
     
+    console.log('\n🔍 [Sandbox JWT Payload]:', JSON.stringify(session, null, 2));
     // Success! Inject into request
     req.session = session;
     next();

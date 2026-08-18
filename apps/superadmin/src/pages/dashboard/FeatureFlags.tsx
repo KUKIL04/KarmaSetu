@@ -30,7 +30,7 @@ export default function FeatureFlags() {
   const fetchMatrix = async () => {
     try {
       setIsLoading(true);
-      const data = await SuperAdminAPI.getFeatureMatrix();
+      const data = await SuperAdminAPI.Billing.getFeatureMatrix();
       
       // Safety fallback arrays in case database is empty
       const fetchedPlans = Array.isArray(data.plans) ? data.plans : [];
@@ -62,7 +62,7 @@ export default function FeatureFlags() {
   const handleCreatePlan = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await SuperAdminAPI.createPlanDefinition({
+      await SuperAdminAPI.Billing.createPlan({
         code: newPlan.code.toUpperCase().replace(/\s+/g, '_'),
         name: newPlan.name,
         monthlyPriceUsd: newPlan.price,
@@ -83,7 +83,7 @@ export default function FeatureFlags() {
     try {
       // 1. Update Plans
       for (const plan of plans) {
-        await SuperAdminAPI.updatePlanDefinition(plan.code, {
+        await SuperAdminAPI.Billing.updatePlan(plan.code, {
           monthlyPriceUsd: parseFloat(plan.monthly_price_usd) || 0,
           maxMau: plan.max_mau ? parseInt(plan.max_mau, 10) : null,
           maxApiRequests: plan.max_api_requests ? parseInt(plan.max_api_requests, 10) : null,
@@ -93,7 +93,7 @@ export default function FeatureFlags() {
       // 2. Update Feature Flags
       const changedFeatures = features.filter((f, idx) => f.min_plan_code !== originalFeatures[idx]?.min_plan_code);
       await Promise.all(
-        changedFeatures.map(f => SuperAdminAPI.updateFeatureFlag(f.feature_key, f.min_plan_code))
+        changedFeatures.map(f => SuperAdminAPI.Billing.updateFeatureFlag(f.feature_key, f.min_plan_code))
       );
 
       setOriginalFeatures(JSON.parse(JSON.stringify(features)));
