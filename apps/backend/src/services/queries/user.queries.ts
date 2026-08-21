@@ -12,6 +12,7 @@ export const createUser = async (userData: {
   isTenantAdmin: boolean;
   status: 'PENDING' | 'ACTIVE' | 'UNVERIFIED';
   customProfileData: any;
+  employeeId?: string;
 }) => {
   const client = await pool.connect();
   
@@ -38,11 +39,11 @@ export const createUser = async (userData: {
     const newUser = userRes.rows[0];
 
     const wmQuery = `
-      INSERT INTO workspace_memberships (user_id, tenant_id, status, is_tenant_admin, custom_profile_data)
-      VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO workspace_memberships (user_id, tenant_id, status, is_tenant_admin, custom_profile_data, employee_id)
+      VALUES ($1, $2, $3, $4, $5, $6)
       RETURNING status, is_tenant_admin;
     `;
-    const wmRes = await client.query(wmQuery, [newUser.id, userData.tenantId, userData.status, userData.isTenantAdmin, JSON.stringify(userData.customProfileData || {})]);
+    const wmRes = await client.query(wmQuery, [newUser.id, userData.tenantId, userData.status, userData.isTenantAdmin, JSON.stringify(userData.customProfileData || {}), userData.employeeId || null]);
     const newWm = wmRes.rows[0];
 
     await client.query('COMMIT');
@@ -96,7 +97,7 @@ export const updateUserPlatformDetails = async (userId: string, data: { firstNam
 
 export const getUsersByTenant = async (tenantId: string) => {
   const query = `
-    SELECT u.id, u.email, u.first_name, u.middle_name, u.last_name, u.mobile_no, wm.status, wm.is_tenant_admin, wm.joined_at as created_at, wm.custom_profile_data
+    SELECT u.id, u.email, u.first_name, u.middle_name, u.last_name, u.mobile_no, wm.status, wm.is_tenant_admin, wm.joined_at as created_at, wm.custom_profile_data, wm.employee_id
     FROM users u
     JOIN workspace_memberships wm ON u.id = wm.user_id
     WHERE wm.tenant_id = $1
@@ -128,7 +129,7 @@ export const getUserByEmailAndTenant = async (email: string, tenantId: string) =
 export const getUserByIdAndTenant = async (userId: string, tenantId: string) => {
   const query = `
     SELECT u.id, wm.tenant_id, u.email, u.first_name, u.last_name, u.mobile_no, 
-           wm.status, wm.is_tenant_admin, wm.custom_profile_data,
+           wm.status, wm.is_tenant_admin, wm.custom_profile_data, wm.employee_id,
            t.company_name 
     FROM users u 
     JOIN workspace_memberships wm ON u.id = wm.user_id 
@@ -163,13 +164,24 @@ export const getWorkspaceMembership = async (userId: string, tenantId: string) =
   return res.rows[0];
 };
 
-export const addWorkspaceMembership = async (userId: string, tenantId: string, status: 'PENDING' | 'ACTIVE' | 'SUSPENDED') => {
+export const addWorkspaceMembership = async (userId: string, tenantId: string, status: 'PENDING' | 'ACTIVE' | 'SUSPENDED', customProfileData?: any, employeeId?: string) => {
   const query = `
-    INSERT INTO workspace_memberships (user_id, tenant_id, status)
-    VALUES ($1, $2, $3)
+    INSERT INTO workspace_memberships (user_id, tenant_id, status, custom_profile_data, employee_id)
+    VALUES ($1, $2, $3, $4, $5)
     RETURNING *;
   `;
-  const res = await pool.query(query, [userId, tenantId, status]);
+  const res = await pool.query(query, [userId, tenantId, status, JSON.stringify(customProfileData || {}), employeeId || null]);
+  return res.rows[0];
+};
+
+export const updateEmployeeId = async (userId: string, tenantId: string, employeeId: string) => {
+  const query = `
+    UPDATE workspace_memberships 
+    SET employee_id = $1 
+    WHERE user_id = $2 AND tenant_id = $3
+    RETURNING employee_id;
+  `;
+  const res = await pool.query(query, [employeeId || null, userId, tenantId]);
   return res.rows[0];
 };
 

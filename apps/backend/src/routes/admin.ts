@@ -25,6 +25,7 @@ router.get('/apps', requireAdmin as RequestHandler, AdminController.getAllocated
 router.get('/users', requireAdmin as RequestHandler, AdminController.getUsers as RequestHandler);
 router.get('/audits', AdminController.getAuditLogs as RequestHandler);
 router.put('/users/:id/status', requireAdmin as RequestHandler, AdminController.updateUserStatus as RequestHandler);
+router.put('/users/:userId/employee-id', requireAdmin as RequestHandler, AdminController.updateEmployeeId as RequestHandler);
 
 // -- RBAC Routes --
 router.get('/roles', AdminController.getRoles as RequestHandler);
@@ -62,5 +63,11 @@ router.post('/settings/logo', requireFeature('customTheme') as RequestHandler, u
 router.get('/billing/status', requireAdmin as RequestHandler, AdminController.getBillingStatus as RequestHandler);
 router.get('/billing/plans', requireAdmin as RequestHandler, AdminController.getAvailablePlans as RequestHandler);
 router.post('/billing/upgrade', requireAdmin as RequestHandler, AdminController.upgradePlan as RequestHandler);
+
+router.post('/users/bulk-import', requireAdmin as RequestHandler, requireQuota('MAU') as RequestHandler, AdminController.bulkImportUsers as RequestHandler);
+
+// Add these down with your other User/Directory routes
+router.post('/users/:userId/sync', requireAdmin as RequestHandler, AdminController.syncUser as RequestHandler);
+router.post('/sync-workspace', requireAdmin as RequestHandler, AdminController.syncWorkspace as RequestHandler);
 
 export default router;

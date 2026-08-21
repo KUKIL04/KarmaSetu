@@ -47,13 +47,16 @@ export const cleanupExpiredTokens = async () => {
   };
 };
 
-export const createInvitation = async (tenantId: string, email: string, tokenHash: string, invitedBy: string | null, expiresAt: Date) => {
+export const createInvitation = async (tenantId: string, email: string, tokenHash: string, invitedBy: string | null, expiresAt: Date, firstName?: string, lastName?: string, customProfileData?: any, employeeId?: string) => {
   const query = `
-    INSERT INTO invitations (tenant_id, email, token_hash, invited_by, expires_at)
-    VALUES ($1, $2, $3, $4, $5)
+    INSERT INTO invitations (tenant_id, email, token_hash, invited_by, expires_at, first_name, last_name, custom_profile_data, employee_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     RETURNING id, token_hash;
   `;
-  const res = await pool.query(query, [tenantId, email, tokenHash, invitedBy, expiresAt]);
+  const res = await pool.query(query, [
+    tenantId, email, tokenHash, invitedBy, expiresAt, 
+    firstName || null, lastName || null, JSON.stringify(customProfileData || {}), employeeId || null
+  ]);
   return res.rows[0];
 };
 

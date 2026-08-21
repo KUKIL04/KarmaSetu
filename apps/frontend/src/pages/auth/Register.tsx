@@ -51,7 +51,32 @@ export default function Register() {
         setLockedEmail(res.email); 
         setTenantName(res.tenantName || 'Workspace');
         setOnboardingSchema(res.onboardingSchema || []); 
-        setIsTokenValid(true); })
+        setIsTokenValid(true); 
+        
+        // INJECT HYDRATED DATA INTO THE FORM
+        if (res.prefilledData) {
+          setFormData(prev => ({
+            ...prev,
+            firstName: res.prefilledData.firstName || '',
+            lastName: res.prefilledData.lastName || ''
+          }));
+          
+          if (res.prefilledData.customProfileData) {
+            const rawData = res.prefilledData.customProfileData;
+            const schema = res.onboardingSchema || [];
+            
+            // Format dates perfectly just in case the CSV had slashes
+            schema.forEach((field: any) => {
+              if (field.type === 'date' && rawData[field.id]) {
+                const d = new Date(rawData[field.id]);
+                if (!isNaN(d.getTime())) rawData[field.id] = d.toISOString().split('T')[0];
+              }
+            });
+
+            setCustomProfileData(rawData);
+          }
+        }
+      })
       .catch(() => setIsTokenValid(false));
   }, [token]);
 
@@ -134,7 +159,7 @@ export default function Register() {
     
     setIsLoading(true);
     try {
-      await AuthAPI.register({ token, ...formData });
+      await AuthAPI.register({ token, ...formData, customProfileData });
       navigate('/login', { state: { message: 'Registration complete. Please log in.' } });
     } catch (err: any) {
       setError(err.response?.data?.error || 'Registration failed');
@@ -159,7 +184,7 @@ export default function Register() {
 
   return (
     <AuthLayout maxWidth="max-w-5xl">
-      {/* 🚀 FIX: Removed the global <form> wrapper. It is now a <div> */}
+      {/* Removed the global <form> wrapper. It is now a <div> */}
       <div className="flex flex-col w-full transition-all duration-300">
         
         {/* --- DYNAMIC WIZARD HEADER & PROGRESS BAR --- */}
@@ -213,7 +238,7 @@ export default function Register() {
             {/* ======================================================== */}
             {/* STEP 1: IDENTITY PROFILE                                 */}
             {/* ======================================================== */}
-            {/* 🚀 NEW: Wrapped in independent form */}
+            {/* Wrapped in independent form */}
             <form id="step-1" onSubmit={(e) => { e.preventDefault(); nextStep(); }} className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
               <div className="max-w-4xl mx-auto space-y-10">
                 
@@ -263,6 +288,14 @@ export default function Register() {
                                     required={field.required}
                                   >
                                     <option value="">Select option...</option>
+
+                                    {/* Shows the legacy imported value if it doesn't exist in the current HR schema */}
+                                    {customProfileData[field.id] && !field.options?.includes(customProfileData[field.id]) && (
+                                      <option value={customProfileData[field.id]}>
+                                        {customProfileData[field.id]} (Imported)
+                                      </option>
+                                    )}
+
                                     {field.options?.map((opt: string) => <option key={opt} value={opt}>{opt}</option>)}
                                   </select>
                                 ) : (
@@ -342,11 +375,10 @@ export default function Register() {
             {/* ======================================================== */}
             {/* STEP 2: ACCOUNT SECURITY                                 */}
             {/* ======================================================== */}
-            {/* 🚀 NEW: Wrapped in independent form */}
+            {/* Wrapped in independent form */}
             <form id="step-2" onSubmit={(e) => { e.preventDefault(); handleSubmit(); }} className="w-1/2 shrink-0 p-6 sm:p-10 lg:p-12">
               <div className="max-w-4xl mx-auto space-y-10">
 
-                <hr className="border-slate-300/50" />
 
                 {/* 2.2 Security Credentials & Passwords */}
                 <div>

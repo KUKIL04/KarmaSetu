@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AdminAPI } from '../../api/admin.api';
 import { InputField } from '../../components/ui/InputField';
-import { Link as LinkIcon, Check, Copy, Loader2, UserCheck, X, AlertTriangle } from 'lucide-react';
+import { Link as LinkIcon, Check, Copy, Loader2, UserCheck, X, AlertTriangle, ChevronDown } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { FeatureLockBanner } from '../../components/ui/FeatureLockBanner';
 
@@ -13,6 +13,7 @@ export default function ProvisioningManager() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedLink, setGeneratedLink] = useState('');
   const [copied, setCopied] = useState(false);
+  const [inviteEmployeeId, setInviteEmployeeId] = useState('');
 
   const [users, setUsers] = useState<any[]>([]);
   const [modules, setModules] = useState<any[]>([]);
@@ -24,7 +25,22 @@ export default function ProvisioningManager() {
   const [pendingInvitations, setPendingInvitations] = useState<any[]>([]);
   const [revokeModal, setRevokeModal] = useState<{isOpen: boolean, inviteId: string | null, email: string}>({ isOpen: false, inviteId: null, email: '' });
 
+  // 🚨 NEW: State for the Roles Dropdown Popover
+  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => { fetchData(); }, []);
+
+  // 🚨 NEW: Click-outside listener for the dropdown
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setOpenDropdownId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const fetchData = async () => {
     setIsLoadingQueue(true);
@@ -59,7 +75,7 @@ export default function ProvisioningManager() {
   const handleGenerateInvite = async (e: React.FormEvent) => {
     e.preventDefault(); setIsGenerating(true);
     try {
-      const res = await AdminAPI.inviteUser(inviteEmail, inviteExpireHours);
+      const res = await AdminAPI.inviteUser(inviteEmail, inviteExpireHours, inviteEmployeeId);
       if (res.existingUser) {
         notify('success', res.message); setGeneratedLink(''); fetchData(); 
       } else {
@@ -67,7 +83,7 @@ export default function ProvisioningManager() {
         if (!linkToShare.includes('http')) linkToShare = `${window.location.origin}/register?token=${res.inviteLink}`;
         setGeneratedLink(linkToShare); notify('success', res.message || 'Invitation link generated.');
       }
-      fetchData(); setInviteEmail('');
+      fetchData(); setInviteEmail(''); setInviteEmployeeId('');
     } catch (err: any) { notify('error', err.response?.data?.error || 'Failed to process invite'); }
     finally { setIsGenerating(false); }
   };
@@ -89,7 +105,7 @@ export default function ProvisioningManager() {
   const handleApproveUser = async (userId: string) => {
     const userSelections = selections[userId] || { modules: [], roles: [] };
     try {
-      await AdminAPI.grantAccess(userId, userSelections.roles);
+      await AdminAPI.grantAccess(userId, [], userSelections.roles);
       notify('success', 'User activated and assets assigned.');
       setSelections(prev => { const next = { ...prev }; delete next[userId]; return next; });
       fetchData(); 
@@ -100,7 +116,7 @@ export default function ProvisioningManager() {
 
   return (
     <div className="w-full pb-12 relative">
-      {/* 🚀 FLAWLESS STICKY HEADER */}
+      {/* FLAWLESS STICKY HEADER */}
       <div className="sticky top-0 z-40 px-4 sm:px-8 lg:px-12 py-4 lg:py-6 bg-white/80 backdrop-blur-xl border-b border-slate-200/60 shadow-sm supports-[backdrop-filter]:bg-white/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-800 tracking-tight">Provisioning & Approvals</h1>
@@ -123,7 +139,6 @@ export default function ProvisioningManager() {
               Generate Invitation
             </h2>
 
-            {/* Inject the Upsell Banner if Quota is Maxed */}
             {isLimitReached && mauUsage && (
               <div className="mb-6 relative z-20">
                 <FeatureLockBanner 
@@ -138,22 +153,45 @@ export default function ProvisioningManager() {
 
             <div className={`transition-all duration-300 w-full ${isLimitReached ? 'opacity-40 pointer-events-none grayscale-[50%]' : ''}`}>  
               <form onSubmit={handleGenerateInvite} className="space-y-4 flex-grow w-full">
-                {/* Stacked on small mobile, row on slightly larger screens */}
-                <div className="flex flex-col sm:flex-row gap-4 w-full">
-                  <div className="flex-1 w-full">
-                    <InputField label="Employee Email" type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} required />
-                  </div>
-                  <div className="w-full sm:w-1/3 shrink-0">
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-2">Expiry</label>
-                    <select value={inviteExpireHours} onChange={(e) => setInviteExpireHours(Number(e.target.value))} className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-gamboge-500">
-                      <option value={12}>12 Hours</option>
-                      <option value={24}>24 Hours</option>
-                      <option value={48}>48 Hours</option>
-                      <option value={168}>7 Days</option>
-                    </select>
+                {/* RESPONSIVE LAYOUT AS REQUESTED */}
+                <div className="flex flex-col gap-4 w-full">
+                  <div className="w-full">
+                    <InputField 
+                      label="User Email" 
+                      type="email" 
+                      value={inviteEmail} 
+                      onChange={(e) => setInviteEmail(e.target.value)} 
+                      required 
+                    />
+                  </div> 
+                  
+                  <div className="flex flex-col md:flex-row gap-4 w-full">
+                    <div className="w-full md:w-1/2">
+                      <InputField 
+                        label="User ID" 
+                        type="text" 
+                        value={inviteEmployeeId} 
+                        onChange={(e) => setInviteEmployeeId(e.target.value)} 
+                        placeholder="EMP-001" 
+                      />
+                    </div> 
+                    
+                    <div className="w-full md:w-1/2 shrink-0">
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-3.5">Expiry</label>
+                      <select 
+                        value={inviteExpireHours} 
+                        onChange={(e) => setInviteExpireHours(Number(e.target.value))} 
+                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-700 outline-none focus:border-gamboge-500"
+                      >
+                        <option value={12}>12 Hours</option>
+                        <option value={24}>24 Hours</option>
+                        <option value={48}>48 Hours</option>
+                        <option value={168}>7 Days</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
-                <button type="submit" disabled={isGenerating || !inviteEmail} className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50">
+                <button type="submit" disabled={isGenerating || !inviteEmail} className="shine-btn w-full flex justify-center items-center py-4 text-white font-bold rounded-2xl text-sm tracking-widest uppercase mt-4 disabled:opacity-50 shadow-md transition-all">
                   {isGenerating ? <><Loader2 className="w-5 h-5 animate-spin mr-2 shrink-0" /> Dispatching...</> : 'Create Secure Link'}
                 </button>
               </form>
@@ -233,11 +271,11 @@ export default function ProvisioningManager() {
               <Loader2 className="w-5 h-5 sm:w-6 sm:h-6 animate-spin mr-3 shrink-0" /> Loading Queue...
             </div>
           ) : (
-            <div className="inner-depth p-2 sm:p-4 rounded-2xl sm:rounded-3xl overflow-x-auto w-full">
-              <table className="w-full text-left border-collapse min-w-[900px]">
+            <div className="inner-depth p-2 sm:p-4 rounded-2xl sm:rounded-3xl overflow-x-auto w-full min-h-[300px]">
+              <table className="w-full text-left border-collapse min-w-[700px]">
                 <thead>
                   <tr className="border-b border-slate-300 text-slate-500 text-[10px] sm:text-xs uppercase tracking-widest whitespace-nowrap">
-                    <th className="py-4 px-4 sm:px-6 font-bold w-1/3">Employee</th>
+                    <th className="py-4 px-4 sm:px-6 font-bold w-1/3">User</th>
                     <th className="py-4 px-4 sm:px-6 font-bold w-1/3">Assign Roles</th>
                     <th className="py-4 px-4 sm:px-6 font-bold text-right">Action</th>
                   </tr>
@@ -250,22 +288,61 @@ export default function ProvisioningManager() {
                       <tr key={user.id} className="border-b border-slate-300/50 hover:bg-slate-50 transition-colors">
                         <td className="py-4 sm:py-5 px-4 sm:px-6">
                           <div className="font-bold text-slate-700 text-sm sm:text-base">{user.first_name} {user.last_name}</div>
-                          <div className="text-[10px] sm:text-xs text-slate-500 font-medium">{user.email}</div>
-                          <div className="text-[9px] sm:text-[10px] text-gamboge-600 font-mono mt-1 font-bold">ID: {user.id.split('-')[0]}</div>
-                        </td>
-                        <td className="py-4 sm:py-5 px-4 sm:px-6 align-top">
-                          <div className="flex flex-wrap gap-2 max-w-[280px]">
-                            {roles.map(role => {
-                              const isSelected = selections[user.id]?.roles?.includes(role.id);
-                              return (
-                                <button key={role.id} onClick={() => handleCheckboxChange(user.id, 'roles', role.id, !isSelected)} className={`px-2 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[10px] sm:text-xs font-bold transition-all border shrink-0 ${isSelected ? 'bg-gamboge-100 border-gamboge-500 text-gamboge-700 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-500 hover:border-slate-300 hover:bg-slate-100'}`}>
-                                  {role.name}
-                                </button>
-                              );
-                            })}
-                            {roles.length === 0 && <span className="text-[10px] sm:text-xs text-slate-400 font-medium">No roles available</span>}
+                          <div className="text-[12px] sm:text-xs text-slate-500 font-medium">{user.email}</div>
+                          <div className="text-[12px] sm:text-[14px] text-gamboge-600 font-mono mt-1 font-bold">
+                            ID: {user.employee_id || 'Not Assigned'}
                           </div>
                         </td>
+                        
+                        {/* SLEEK ROLE DROPDOWN UI */}
+                        <td className="py-4 sm:py-5 px-4 sm:px-6 align-middle">
+                          <div className="relative inline-block text-left w-full max-w-[220px]" ref={openDropdownId === user.id ? dropdownRef : null}>
+                            <button
+                              onClick={() => setOpenDropdownId(openDropdownId === user.id ? null : user.id)}
+                              className={`w-full px-4 py-2.5 bg-slate-100 border hover:bg-white text-xs font-bold rounded-xl flex items-center justify-between shadow-sm transition-all ${
+                                selections[user.id]?.roles?.length ? 'border-gamboge-400 text-gamboge-700 ring-1 ring-gamboge-100' : 'border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              <span className="truncate mr-2">
+                                {selections[user.id]?.roles?.length 
+                                  ? `${selections[user.id].roles.length} Role(s) Selected` 
+                                  : 'Select Roles'}
+                              </span>
+                              <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${openDropdownId === user.id ? 'rotate-180 text-gamboge-500' : 'text-slate-400'}`} />
+                            </button>
+
+                            {openDropdownId === user.id && (
+                              <div className="absolute z-50 mt-2 w-56 rounded-2xl bg-white shadow-[0_10px_40px_-10px_rgba(0,0,0,0.2)] border border-slate-200 py-2 left-0 animate-in fade-in slide-in-from-top-2">
+                                <div className="px-3 py-2 border-b border-slate-100 mb-1">
+                                  <p className="text-[12px] font-bold text-slate-500 uppercase tracking-widest">Assign Job Titles</p>
+                                </div>
+                                <div className="max-h-48 overflow-y-auto neumorphic-scrollbar px-1">
+                                  {roles.length === 0 ? (
+                                    <div className="px-3 py-4 text-center text-xs text-slate-400 font-medium">No roles created yet</div>
+                                  ) : (
+                                    roles.map(role => {
+                                      const isSelected = selections[user.id]?.roles?.includes(role.id);
+                                      return (
+                                        <label key={role.id} className="flex items-center px-3 py-2 hover:bg-slate-50 rounded-xl cursor-pointer transition-colors group">
+                                          <input 
+                                            type="checkbox" 
+                                            checked={isSelected}
+                                            onChange={(e) => handleCheckboxChange(user.id, 'roles', role.id, e.target.checked)}
+                                            className="w-4 h-4 rounded border-slate-300 text-gamboge-600 focus:ring-gamboge-500 accent-gamboge-600 mr-3 shrink-0"
+                                          />
+                                          <span className={`text-xs font-bold truncate ${isSelected ? 'text-gamboge-700' : 'text-slate-600 group-hover:text-slate-800'}`}>
+                                            {role.name}
+                                          </span>
+                                        </label>
+                                      );
+                                    })
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+
                         <td className="py-4 sm:py-5 px-4 sm:px-6 text-right align-middle">
                           <button onClick={() => handleApproveUser(user.id)} className="bg-green-100 hover:bg-green-200 text-green-700 shadow-sm font-bold py-2 sm:py-3 px-4 sm:px-6 rounded-xl text-[10px] sm:text-xs uppercase tracking-widest transition-all whitespace-nowrap shrink-0">
                             Activate
@@ -283,7 +360,7 @@ export default function ProvisioningManager() {
       
       {/* MODAL */}
       {revokeModal.isOpen && revokeModal.inviteId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 md:pl-32 lg:pl-140">
           <div className="embossed-card p-6 sm:p-8 w-full max-w-md animate-in fade-in zoom-in-95 duration-200 overflow-y-auto max-h-[90vh]">
             <div className="flex justify-between items-start mb-6">
               <div className="flex items-center">

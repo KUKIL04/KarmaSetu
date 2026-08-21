@@ -16,66 +16,74 @@ export class AdminController {
     try {
       const tenantId = req.user?.tenantId;
       const invitedBy = req.user?.userId;
-      const { email, expireHours } = req.body;
+      const { email, expireHours, employeeId } = req.body;
 
       if (!tenantId || !invitedBy) return res.status(400).json({ error: 'User context invalid' });
       if (!email) return res.status(400).json({ error: 'Recipient email is required' });
 
-      // Checks if this human already exist in the global matrix
-      const existingUser = await QueryService.getGlobalUserByEmail(email);
-      if (existingUser) {
-        const userId = existingUser.id;
+      try {
+        // Checks if this human already exist in the global matrix
+        const existingUser = await QueryService.getGlobalUserByEmail(email);
+        if (existingUser) {
+          const userId = existingUser.id;
 
-        // Checks if they are already in THIS specific workspace
-        const membershipCheck = await QueryService.getWorkspaceMembership(userId, tenantId);
+          // Checks if they are already in THIS specific workspace
+          const membershipCheck = await QueryService.getWorkspaceMembership(userId, tenantId);
 
-        if (membershipCheck) {
-          return res.status(400).json({ 
-            error: `User is already associated with this workspace (Status: ${membershipCheck.status}).` 
+          if (membershipCheck) {
+            return res.status(400).json({ 
+              error: `User is already associated with this workspace (Status: ${membershipCheck.status}).` 
+            });
+          }
+
+          // Instantly maps them to this workspace as PENDING (Waiting Room)
+          await QueryService.addWorkspaceMembership(userId, tenantId, 'PENDING', {}, employeeId);
+
+          // Fetches tenant branding for the email
+          const tenantRecord = await QueryService.getTenantSettings(tenantId);
+
+          // SENDS WORKSPACE ADDED EMAIL
+          if (EmailService.sendWorkspaceAddedNotification) {
+              await EmailService.sendWorkspaceAddedNotification(email, tenantRecord?.name || 'A new workspace');
+          }
+
+          await QueryService.logEvent(tenantId, invitedBy, 'USER_ADDED_TO_WAITING_ROOM', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { targetUserId: userId });
+
+          return res.json({ 
+            existingUser: true, 
+            message: 'User recognized globally! They have been securely added to your Waiting Room.' 
           });
         }
 
-        // Instantly maps them to this workspace as PENDING (Waiting Room)
-        await QueryService.addWorkspaceMembership(userId, tenantId, 'PENDING');
+        // NEW USER: Proceed with standard token generation
+        const rawToken = CryptoService.generateRandomToken();
+        const tokenHash = CryptoService.hashToken(rawToken);
 
-        // Fetches tenant branding for the email
-        const tenantRecord = await QueryService.getTenantSettings(tenantId);
+        const expiresAt = new Date();
+        expiresAt.setHours(expiresAt.getHours() + (expireHours ? parseInt(expireHours) : 24));
 
-        // SENDS WORKSPACE ADDED EMAIL
-        if (EmailService.sendWorkspaceAddedNotification) {
-            await EmailService.sendWorkspaceAddedNotification(email, tenantRecord?.name || 'A new workspace');
-        }
+        await QueryService.createInvitation(tenantId, email, tokenHash, invitedBy, expiresAt, undefined, undefined, {}, employeeId);
 
-        await QueryService.logEvent(tenantId, invitedBy, 'USER_ADDED_TO_WAITING_ROOM', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { targetUserId: userId });
+        const mockInviteLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/register?token=${rawToken}`;
 
-        return res.json({ 
-          existingUser: true, 
-          message: 'User recognized globally! They have been securely added to your Waiting Room.' 
+        // SENDS THE INVITE EMAIL
+        await EmailService.sendInviteEmail(email, mockInviteLink);
+
+        await QueryService.logEvent(tenantId, invitedBy, 'USER_INVITED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { email, expiresAt });
+
+        return res.status(201).json({
+          success: true,
+          existingUser: false,
+          inviteLink: mockInviteLink,
+          message: 'Invitation link generated and dispatched.'
         });
+      } catch (e: any) {
+        // CATCHES THE COMPOSITE UNIQUE CONSTRAINT
+        if (e.code === '23505' && e.constraint === 'unique_tenant_employee_id') {
+          return res.status(400).json({ error: 'This Employee ID is already assigned to someone else in your workspace.' });
+        }
+        throw e; // Rethrow other unexpected errors
       }
-
-      // NEW USER: Proceed with standard token generation
-      const rawToken = CryptoService.generateRandomToken();
-      const tokenHash = CryptoService.hashToken(rawToken);
-
-      const expiresAt = new Date();
-      expiresAt.setHours(expiresAt.getHours() + (expireHours ? parseInt(expireHours) : 24));
-
-      await QueryService.createInvitation(tenantId, email, tokenHash, invitedBy, expiresAt);
-
-      const mockInviteLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/register?token=${rawToken}`;
-
-      // SENDS THE INVITE EMAIL
-      await EmailService.sendInviteEmail(email, mockInviteLink);
-
-      await QueryService.logEvent(tenantId, invitedBy, 'USER_INVITED', req.ip || '127.0.0.1', req.headers['user-agent'] || 'unknown', { email, expiresAt });
-
-      return res.status(201).json({
-        success: true,
-        existingUser: false,
-        inviteLink: mockInviteLink,
-        message: 'Invitation link generated and dispatched.'
-      });
     } catch (err) {
       next(err);
     }
@@ -266,14 +274,22 @@ export class AdminController {
       // Assigns Modules
       if (Array.isArray(moduleIds)) {
         for (const moduleId of moduleIds) {
-          await QueryService.assignUserModuleOverride(targetUserId, tenantId, moduleId,'READ', adminId);
+          try {
+            await QueryService.assignUserModuleOverride(targetUserId, tenantId, moduleId, 'READ', adminId);
+          } catch (e: any) {
+            console.warn(`[WARNING] Skipped invalid module ${moduleId} for user ${targetUserId}`);
+          }
         }
       }
 
       // Assigns Roles
       if (Array.isArray(roleIds)) {
         for (const roleId of roleIds) {
-          await QueryService.assignUserRole(targetUserId, tenantId, roleId, adminId);
+          try {
+            await QueryService.assignUserRole(targetUserId, tenantId, roleId, adminId);
+          } catch (e: any) {
+            console.warn(`[WARNING] Skipped invalid role ${roleId} for user ${targetUserId}`);
+          }
         }
       }
 
@@ -306,6 +322,34 @@ export class AdminController {
       }, 1);
 
       return res.json({ success: true, message: 'Access granted. User is now ACTIVE.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // UPDATE EMPLOYEE ID (Inline Editing)
+
+  static async updateEmployeeId(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const userId = req.params.userId as string;
+      const { employeeId } = req.body;
+
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+      
+      try {
+        await QueryService.updateEmployeeId(userId, tenantId, employeeId);
+        
+        await QueryService.logEvent(tenantId, req.user?.userId!, 'EMPLOYEE_ID_UPDATED', req.ip || '127.0.0.1', 'Browser', { targetUserId: userId, newEmployeeId: employeeId });
+        
+        return res.json({ success: true, message: 'Employee ID updated successfully.' });
+      } catch (e: any) {
+        // 🚨 ELEGANTLY CATCH DUPLICATES
+        if (e.code === '23505' && e.constraint === 'unique_tenant_employee_id') {
+          return res.status(400).json({ error: 'This Employee ID is already assigned to someone else in this workspace.' });
+        }
+        throw e;
+      }
     } catch (err) {
       next(err);
     }
@@ -912,4 +956,198 @@ export class AdminController {
       next(err);
     }
   } 
+
+  // ==========================================
+  // BULK DIRECTORY IMPORT (CSV/EXCEL WIZARD)
+  // ==========================================
+  static async bulkImportUsers(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const adminId = req.user?.userId;
+      const { users } = req.body; // Array of mapped { email } objects
+
+      if (!tenantId || !adminId) return res.status(400).json({ error: 'Context invalid' });
+      if (!Array.isArray(users) || users.length === 0) return res.status(400).json({ error: 'No user data provided for import.' });
+
+      let successCount = 0;
+      let failureCount = 0;
+      const errors: string[] = [];
+
+      const tenantRecord = await QueryService.getTenantSettings(tenantId);
+
+      // Process sequentially to safely catch individual row failures without crashing the batch
+      for (const row of users) {
+        if (!row.email) {
+          failureCount++;
+          errors.push('A row was skipped because it lacked an email address.');
+          continue;
+        }
+
+        const email = row.email.toLowerCase().trim();
+
+        try {
+          // 1. Check if they already exist globally
+          const existingUser = await QueryService.getGlobalUserByEmail(email);
+          
+          if (existingUser) {
+            // Check if they are already in this workspace
+            const membershipCheck = await QueryService.getWorkspaceMembership(existingUser.id, tenantId);
+            if (!membershipCheck) {
+              await QueryService.addWorkspaceMembership(existingUser.id, tenantId, 'PENDING', row.customProfileData, row.employeeId);
+              if (EmailService.sendWorkspaceAddedNotification) {
+                await EmailService.sendWorkspaceAddedNotification(email, tenantRecord?.name || 'A new workspace');
+              }
+              successCount++;
+            } else {
+              failureCount++;
+              errors.push(`${email}: Already exists in this workspace.`);
+            }
+            continue; // Move to next row
+          }
+
+          // 2. Brand New User -> Generate Invite Link
+          const rawToken = CryptoService.generateRandomToken();
+          const tokenHash = CryptoService.hashToken(rawToken);
+          
+          // Bulk invites get 3 days to accommodate weekend imports
+          const expiresAt = new Date();
+          expiresAt.setHours(expiresAt.getHours() + 72); 
+
+          await QueryService.createInvitation(
+            tenantId, 
+            email, 
+            tokenHash, 
+            adminId, 
+            expiresAt,
+            row.firstName,
+            row.lastName,
+            row.customProfileData,
+            row.employeeId
+          );
+
+          const mockInviteLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/register?token=${rawToken}`;
+          await EmailService.sendInviteEmail(email, mockInviteLink);
+
+          successCount++;
+        } catch (e: any) {
+          failureCount++;
+          if (e.code === '23505' && e.constraint === 'unique_tenant_employee_id') {
+            errors.push(`${email}: Employee ID '${row.employeeId}' is already assigned to someone else.`);
+          } else {
+            errors.push(`${email}: ${e.message}`);
+          }
+        }
+      }
+
+      await QueryService.logEvent(tenantId, adminId, 'BULK_IMPORT_PROCESSED', req.ip || '127.0.0.1', 'Browser', { successCount, failureCount });
+
+      return res.json({ 
+        success: true, 
+        message: `Import complete. ${successCount} users successfully invited. ${failureCount} failed.`,
+        successCount, 
+        failureCount, 
+        errors 
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // ==========================================
+  // TENANT-DRIVEN STATE SYNCHRONIZATION (SGC)
+  // ==========================================
+
+  static async syncUser(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      const userId = req.params.userId as string;
+      
+      if (!tenantId || !userId) return res.status(400).json({ error: 'Context invalid' });
+
+      // ANTI-SPAM LOCK: 5 Minute Cooldown per user
+      const lockKey = `lock:sync:user:${tenantId}:${userId}`;
+      const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 300, NX: true });
+
+      if (!acquiredLock) {
+        return res.status(429).json({ 
+          error: 'Identity is already up-to-date or currently synchronizing. Please wait 5 minutes.'
+        });
+      }
+
+      const userRecord = await QueryService.getUserByIdAndTenant(userId, tenantId);
+      if (!userRecord) return res.status(404).json({ error: 'User not found in directory.' });
+
+      const accessContext = await QueryService.getUserAccessContext(userId, tenantId);
+
+      const syncPayload = {
+        userId: userRecord.id,
+        email: userRecord.email,
+        firstName: userRecord.first_name,
+        lastName: userRecord.last_name,
+        status: userRecord.status,
+        roles: accessContext.roles,
+        entitlements: accessContext.entitlements,
+        isAdmin: userRecord.is_tenant_admin
+      };
+
+      // Dispatches with Priority 2 (Standard Tenant Action)
+      await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 2);
+
+      return res.json({ success: true, message: 'Identity sync payload dispatched to allocated suites.' });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async syncWorkspace(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+    try {
+      const tenantId = req.user?.tenantId;
+      if (!tenantId) return res.status(400).json({ error: 'Context invalid' });
+
+      // ANTI-SPAM LOCK: 30 Minute Cooldown for Bulk Syncs
+      const lockKey = `lock:sync:workspace:${tenantId}`;
+      const acquiredLock = await redisClient.set(lockKey, 'locked', { EX: 1800, NX: true });
+
+      if (!acquiredLock) {
+        return res.status(429).json({ 
+          error: 'Workspace has been synchronized recently. Please wait 30 minutes before triggering another bulk sync.'
+        });
+      }
+
+      // Fetch all users in this tenant
+      const users = await QueryService.getUsersByTenant(tenantId);
+      const activeUsers = users.filter(u => u.status !== 'PENDING');
+
+      let dispatchedCount = 0;
+
+      for (const userRecord of activeUsers) {
+        const accessContext = await QueryService.getUserAccessContext(userRecord.id, tenantId);
+        
+        const syncPayload = {
+          userId: userRecord.id,
+          email: userRecord.email,
+          firstName: userRecord.first_name,
+          lastName: userRecord.last_name,
+          status: userRecord.status,
+          roles: accessContext.roles,
+          entitlements: accessContext.entitlements,
+          isAdmin: userRecord.is_tenant_admin
+        };
+
+        // Dispatches with Priority 3 (Bulk/Background Action) to avoid clogging the queue
+        await EventDispatcherService.dispatch(tenantId, 'identity.sync.forced', syncPayload, 3);
+        dispatchedCount++;
+      }
+
+      await QueryService.logEvent(tenantId, req.user?.userId!, 'WORKSPACE_BULK_SYNC_TRIGGERED', req.ip || '127.0.0.1', 'Browser', { dispatchedCount });
+
+      return res.json({ 
+        success: true, 
+        message: `Bulk sync initiated. ${dispatchedCount} identities queued for dispatch.` 
+      });
+    } catch (err) {
+      await redisClient.del(`lock:sync:workspace:${req.user?.tenantId}`); // Release lock on catastrophic failure
+      next(err);
+    }
+  }
 }

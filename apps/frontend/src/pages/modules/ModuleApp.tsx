@@ -753,6 +753,14 @@ export default function ModuleApp() {
                               required={field.required}
                             >
                               <option value="">Select an option...</option>
+
+                              {/* Handle legacy mismatched options */}
+                              {customProfileData[field.id] && !field.options?.includes(customProfileData[field.id]) && (
+                                <option value={customProfileData[field.id]}>
+                                  {customProfileData[field.id]} (Imported)
+                                </option>
+                              )}
+
                               {field.options?.map((opt: string) => <option key={opt} value={opt}>{opt}</option>)}
                             </select>
                           ) : (

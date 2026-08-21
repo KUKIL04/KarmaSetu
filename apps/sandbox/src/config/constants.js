@@ -4,10 +4,10 @@ export const CONFIG = {
   AUTHENTRY_CLIENT_ID: 'm2m_7737388957c4f1df', 
   AUTHENTRY_CLIENT_SECRET: 'ae_live_094d3122b8fdb6a9a38862b6d19db07d418b2e91029fa3b37b7b533221b0b9d7', 
   
-  AUTHENTRY_BASE_URL: 'http://localhost:3333/api/v1',
+  AUTHENTRY_BASE_URL: 'https://forum-oscar-ranking-william.trycloudflare.com/api/v1',
   AUTHENTRY_WEBHOOK_SECRET: 'wh_sec_e943e3da31f3a1155b4d886ec15bc8e284e7a679ab43efbe',
   
   getLoginUrl: function() {
-    return `http://localhost:3000/login?clientId=${this.AUTHENTRY_CLIENT_ID}&redirectUri=http://localhost:${this.PORT}/callback`;
+    return `https://definitions-bond-podcasts-can.trycloudflare.com/login?clientId=${this.AUTHENTRY_CLIENT_ID}&redirectUri=https://libs-secretary-submitting-sophisticated.trycloudflare.com/callback`;
   }
 };

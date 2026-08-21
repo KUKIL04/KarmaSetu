@@ -54,6 +54,7 @@ export const edgeTelemetry = (req: AppRequest, res: Response, next: NextFunction
          // Dimension B: User-Wise Buffer (Which employee is eating the quota?)
          if (userId !== 'ANONYMOUS') {
            await redisClient.hIncrBy(`telemetry:user_api_buffer:${tenantId}`, userId, 1);
+           await redisClient.hIncrBy('telemetry:user_api_total', userId, 1);
          }
 
          // Dimension C: App-Wise Buffer (Which suite is generating traffic?)

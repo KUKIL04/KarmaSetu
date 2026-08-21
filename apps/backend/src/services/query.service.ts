@@ -43,6 +43,7 @@ export class QueryService {
   static getGlobalUserByEmail = UserQueries.getGlobalUserByEmail;
   static getWorkspaceMembership = UserQueries.getWorkspaceMembership;
   static addWorkspaceMembership = UserQueries.addWorkspaceMembership;
+  static updateEmployeeId = UserQueries.updateEmployeeId;
   static listGlobalUsers = UserQueries.listGlobalUsers;
   static getUserEmailById = UserQueries.getUserEmailById;
 

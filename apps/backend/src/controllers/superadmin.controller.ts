@@ -331,6 +331,7 @@ export class SuperAdminController {
       
       return res.json({
         ...stats,
+        total_api_requests: parseInt(globalCalls || '0', 10),
         telemetry: {
           live_api_calls: parseInt(globalCalls || '0', 10),
           live_errors: parseInt(globalErrors || '0', 10),
@@ -347,7 +348,27 @@ export class SuperAdminController {
   static async listTenants(req: AuthenticatedRequest, res: Response, next: NextFunction) {
     try {
       const tenants = await QueryService.listTenantsDetailed();
-      return res.json(tenants);
+      if (!tenants || tenants.length === 0) return res.json([]);
+
+      // Fetch LIVE Current Cycle Calls from Redis for ALL tenants instantly!
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const pipeline = redisClient.multi();
+      
+      tenants.forEach(t => pipeline.get(`quota:api_usage:${t.id}:${currentMonth}`));
+      const liveUsages = await pipeline.exec();
+
+      const enrichedTenants = tenants.map((tenant, i) => {
+        const liveUsage = liveUsages[i];
+
+        return {
+          ...tenant,
+          current_cycle_api_calls: liveUsage 
+              ? parseInt(String(liveUsage), 10) 
+              : (tenant.current_cycle_api_calls || 0)
+        };    
+      });
+
+      return res.json(enrichedTenants);
     } catch (err) { next(err); }
   }
 
@@ -358,6 +379,11 @@ export class SuperAdminController {
       
       if (!tenant) return res.status(404).json({ error: 'Workspace not found.' });
       
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const liveUsage = await redisClient.get(`quota:api_usage:${tenantId}:${currentMonth}`);
+      
+      tenant.current_cycle_api_calls = liveUsage ? parseInt(liveUsage, 10) : (tenant.current_cycle_api_calls || 0);
+
       return res.json(tenant);
     } catch (err) { next(err); }
   }
@@ -412,9 +438,12 @@ export class SuperAdminController {
         blacklistStatuses = await redisClient.mGet(userIds);
       }
       
+      const apiCallStrings = await redisClient.hmGet('telemetry:user_api_total', users.map(u => u.id));
+      
       const enrichedUsers = users.map((user, index) => ({
         ...user,
-        is_blacklisted: !!blacklistStatuses[index]
+        is_blacklisted: !!blacklistStatuses[index],
+        total_api_calls: apiCallStrings[index] ? parseInt(apiCallStrings[index] as string, 10) : 0
       }));
 
       return res.json(enrichedUsers);

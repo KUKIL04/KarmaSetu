@@ -2,8 +2,8 @@ import { apiClient } from './client';
 
 export const AdminAPI = {
   // Generate a secure invite link for a new employee
-  inviteUser: async (email: string, expireHours: number = 24) => {
-    const response = await apiClient.post('/admin/invite', { email, expireHours });
+  inviteUser: async (email: string, expireHours: number = 24, employeeId?: string) => {
+    const response = await apiClient.post('/admin/invite', { email, expireHours, employeeId });
     return response.data;
   },
 
@@ -22,6 +22,11 @@ export const AdminAPI = {
   // Unlock a user from the Waiting Room and assign them modules
   grantAccess: async (targetUserId: string, moduleIds: string[] = [], roleIds: string[] = []) => {
     const response = await apiClient.post('/admin/grant-access', { targetUserId, moduleIds, roleIds });
+    return response.data;
+  },
+
+  updateEmployeeId: async (userId: string, employeeId: string) => {
+    const response = await apiClient.put(`/admin/users/${userId}/employee-id`, { employeeId });
     return response.data;
   },
 
@@ -175,6 +180,21 @@ export const AdminAPI = {
   upgradePlan: async (planCode: string) => {
     // This serves as the mock checkout endpoint
     const response = await apiClient.post('/admin/billing/upgrade', { planCode });
+    return response.data;
+  },
+
+  bulkImportUsers: async (users: { email: string; firstName?: string; lastName?: string; customProfileData?: any; employeeId?: string }[]) => {
+    const response = await apiClient.post('/admin/users/bulk-import', { users });
+    return response.data;
+  },
+
+  syncUser: async (userId: string) => {
+    const response = await apiClient.post(`/admin/users/${userId}/sync`);
+    return response.data;
+  },
+
+  syncWorkspace: async () => {
+    const response = await apiClient.post('/admin/sync-workspace');
     return response.data;
   },
 };

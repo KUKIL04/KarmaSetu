@@ -111,9 +111,11 @@ CREATE TABLE IF NOT EXISTS workspace_memberships (
   status user_status DEFAULT 'UNVERIFIED' NOT NULL,
   is_tenant_admin BOOLEAN DEFAULT FALSE NOT NULL,
   custom_profile_data JSONB DEFAULT '{}'::jsonb,
+  employee_id VARCHAR(100),
   joined_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL,
   
-  PRIMARY KEY (user_id, tenant_id)
+  PRIMARY KEY (user_id, tenant_id),
+  UNIQUE (tenant_id, employee_id)
 );
 
 -- ==========================================
@@ -173,6 +175,10 @@ CREATE TABLE IF NOT EXISTS invitations (
   invited_by UUID REFERENCES users(id) ON DELETE SET NULL,
   status invite_status DEFAULT 'PENDING' NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
+  first_name VARCHAR(100),
+  last_name VARCHAR(100),
+  custom_profile_data JSONB DEFAULT '{}'::jsonb,
+  employee_id VARCHAR(100),
   created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
@@ -372,10 +378,6 @@ VALUES
   ('unlimitedMau', 'Unlimited Active Users', 'PREMIUM_TIER'),
   ('unlimitedApi', 'Unlimited API Calls', 'PREMIUM_TIER'),
   ('customTheme', 'White-label Custom Branding', 'PREMIUM_TIER'),
-  ('customDomains', 'Custom Domain Routing', 'PREMIUM_TIER'),
-  ('advancedRbac', 'Custom RBAC Engine', 'PREMIUM_TIER'),
-  ('ssoIntegration', 'Enterprise SSO (SAML/OIDC)', 'PREMIUM_TIER'),
-  ('microOverages', 'Pay-as-you-go Overages', 'PREMIUM_TIER'),
-  ('webhooksIntegration', 'Real-time Event Webhooks & SGC Sync', 'PREMIUM_TIER')
+  ('advancedRbac', 'Custom RBAC Engine', 'PREMIUM_TIER')
 ON CONFLICT (feature_key) DO UPDATE 
 SET min_plan_code = EXCLUDED.min_plan_code;

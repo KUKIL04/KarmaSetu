@@ -663,7 +663,8 @@ export class AuthController {
         countryCode: countryCode || '91',
         isTenantAdmin: false,
         status: 'PENDING',
-        customProfileData: customProfileData || {}
+        customProfileData: customProfileData || {},
+        employeeId: invite.employee_id
       });
 
       await QueryService.updateInvitationStatus(invite.id, 'ACCEPTED');
@@ -759,6 +760,11 @@ export class AuthController {
         logoUrl: tenantSettings?.logo_url,
         themeColor: tenantSettings?.theme_color,
         onboardingSchema: tenantContext?.onboarding_schema || [],
+        prefilledData: {
+          firstName: invite.first_name || '',
+          lastName: invite.last_name || '',
+          customProfileData: invite.custom_profile_data || {}
+        }
       });
     } catch (err) {
       next(err);
